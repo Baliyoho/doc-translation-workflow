@@ -26,4 +26,5 @@ Thumbs.db
 
 # Interview-specific rules: one Git ignore pattern per line, no Markdown backticks
 .env
-# （RUNTIME_DIRS 尚未指定，見 HANDOFF.md）
+source/
+test_samples/
