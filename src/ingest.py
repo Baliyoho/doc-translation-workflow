@@ -9,7 +9,7 @@ import pathlib
 import re
 import struct
 
-from db import attach_auto_tag, connect
+from db import attach_folder_path, connect
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
 DATE_PREFIX_RE = re.compile(r"^(\d{4,8})[-_]")
@@ -139,8 +139,7 @@ def ingest_directory(
             ).fetchone()["id"]
             stats["documents"] += 1
 
-            for lvl, tname in enumerate(doc_tags, start=1):
-                attach_auto_tag(conn, doc_id, tname, source="folder", kind="folder", level=lvl)
+            attach_folder_path(conn, doc_id, doc_tags, source="folder")
 
             for idx, fpath in enumerate(g_files, start=1):
                 rel_media = fpath.relative_to(media_root).as_posix()

@@ -28,10 +28,10 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 
 CREATE TABLE IF NOT EXISTS tags (
-    id   INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    kind TEXT NOT NULL DEFAULT 'curated' CHECK (kind IN ('curated', 'folder')),
-    UNIQUE(name, kind)
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    name      TEXT NOT NULL,
+    kind      TEXT NOT NULL DEFAULT 'curated' CHECK (kind IN ('curated', 'folder')),
+    parent_id INTEGER REFERENCES tags(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS document_tags (
@@ -163,87 +163,72 @@ def cjk_bigram_tokenize(text: str) -> str:
     return " ".join(tokens)
 
 
-def migrate_schema(conn: sqlite3.Connection) -> None:
-    """冪等升級既有資料庫結構（補齊 document_tags 來源／防覆蓋欄位，與 tags.kind 雙軌分類）。"""
-    changed = False
+def compute_folder_tag_tree(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
+    """計算所有資料夾標籤的 level（1 起算）、parent_name、ancestor_ids 與完整路徑字串。"""
+    rows = conn.execute(
+        "SELECT id, name, parent_id FROM tags WHERE kind = 'folder' ORDER BY id"
+    ).fetchall()
+    by_id: dict[int, dict[str, Any]] = {
+        int(r["id"]): {
+            "id": int(r["id"]),
+            "name": str(r["name"]),
+            "parent_id": int(r["parent_id"]) if r["parent_id"] is not None else None,
+        }
+        for r in rows
+    }
 
-    dt_cols = {r["name"] for r in conn.execute("PRAGMA table_info(document_tags)").fetchall()}
-    if "source" not in dt_cols:
-        conn.execute("ALTER TABLE document_tags ADD COLUMN source TEXT NOT NULL DEFAULT 'folder'")
-        changed = True
-    if "removed" not in dt_cols:
-        conn.execute("ALTER TABLE document_tags ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
-        changed = True
-    added_level = False
-    if "level" not in dt_cols:
-        conn.execute("ALTER TABLE document_tags ADD COLUMN level INTEGER NOT NULL DEFAULT 0")
-        added_level = True
-        changed = True
-    if "updated_at" not in dt_cols:
-        conn.execute("ALTER TABLE document_tags ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
-        conn.execute("UPDATE document_tags SET updated_at = datetime('now') WHERE updated_at = ''")
-        changed = True
+    memo: dict[int, dict[str, Any]] = {}
 
-    # 升級 tags 表：加入 kind ('folder' 原資料夾標籤 / 'curated' 正式歸類標籤) 並改為 UNIQUE(name, kind)
-    tag_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tags)").fetchall()}
-    if "kind" not in tag_cols:
-        conn.commit()
-        conn.execute("PRAGMA foreign_keys = OFF")
-        try:
-            conn.execute(
-                """
-                CREATE TABLE tags_new (
-                    id   INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    kind TEXT NOT NULL DEFAULT 'curated' CHECK (kind IN ('curated', 'folder')),
-                    UNIQUE(name, kind)
-                )
-                """
-            )
-            # 依 document_tags.source 判別既有標籤類別：來自 folder 的標為 'folder'，其餘標為 'curated'
-            conn.execute(
-                """
-                INSERT INTO tags_new (id, name, kind)
-                SELECT t.id, t.name,
-                       CASE
-                           WHEN EXISTS (
-                               SELECT 1 FROM document_tags dt
-                               WHERE dt.tag_id = t.id AND dt.source = 'folder'
-                           ) THEN 'folder'
-                           ELSE 'curated'
-                       END
-                FROM tags t
-                """
-            )
-            conn.execute("DROP TABLE tags")
-            conn.execute("ALTER TABLE tags_new RENAME TO tags")
-            conn.commit()
-        finally:
-            conn.execute("PRAGMA foreign_keys = ON")
-        changed = True
+    def resolve(tid: int, visiting: set[int]) -> dict[str, Any]:
+        if tid in memo:
+            return memo[tid]
+        node = by_id[tid]
+        pid = node["parent_id"]
+        if pid is None or pid not in by_id or pid in visiting:
+            info = {
+                "id": tid,
+                "name": node["name"],
+                "parent_id": None,
+                "parent_name": None,
+                "level": 1,
+                "ancestor_ids": [],
+                "path_parts": [node["name"]],
+                "path": node["name"],
+            }
+        else:
+            visiting.add(tid)
+            pinfo = resolve(pid, visiting)
+            visiting.remove(tid)
+            info = {
+                "id": tid,
+                "name": node["name"],
+                "parent_id": pid,
+                "parent_name": pinfo["name"],
+                "level": pinfo["level"] + 1,
+                "ancestor_ids": [*pinfo["ancestor_ids"], pid],
+                "path_parts": [*pinfo["path_parts"], node["name"]],
+                "path": f"{pinfo['path']} / {node['name']}",
+            }
+        memo[tid] = info
+        return info
 
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_tags_kind ON tags(kind, name)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_tags_active ON document_tags(document_id, removed)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_tags_tag ON document_tags(tag_id, removed)")
-
-    # 若剛新增 level 欄位，或尚有未設層級（level=0）的資料夾標籤，依原資料夾路徑回填完整 L1..LN 層級
-    unleveled_folder = conn.execute(
-        """
-        SELECT COUNT(*) FROM document_tags dt
-        JOIN tags t ON t.id = dt.tag_id
-        WHERE t.kind = 'folder' AND dt.level <= 0
-        """
-    ).fetchone()[0]
-    if added_level or unleveled_folder > 0:
-        _backfill_folder_tag_levels(conn)
-        changed = True
-
-    if changed:
-        conn.commit()
+    for tid in by_id:
+        resolve(tid, set())
+    return memo
 
 
-def _backfill_folder_tag_levels(conn: sqlite3.Connection) -> None:
-    """將既有文件的資料夾標籤依 source_rel_path 補齊 L1..LN 層級（含頂層 collection 資料夾）。"""
+def sync_folder_tag_levels(conn: sqlite3.Connection) -> None:
+    """依 tags.parent_id 同步所有資料夾標籤在 document_tags 中的 level 快取欄。"""
+    tree = compute_folder_tag_tree(conn)
+    for tid, info in tree.items():
+        conn.execute(
+            "UPDATE document_tags SET level = ? WHERE tag_id = ? AND level != ?",
+            (info["level"], tid, info["level"]),
+        )
+
+
+def _backfill_folder_tag_parents(conn: sqlite3.Connection) -> None:
+    """依既有文件 source_rel_path（含頂層 collection）建立並回填資料夾標籤的 parent_id 樹與 level。"""
     docs = conn.execute(
         "SELECT id, source_rel_path, group_key FROM documents ORDER BY id"
     ).fetchall()
@@ -252,14 +237,40 @@ def _backfill_folder_tag_levels(conn: sqlite3.Connection) -> None:
         folder_parts = parts if d["group_key"] else parts[:-1]
         if not folder_parts:
             continue
-        pos_map = {name: idx for idx, name in enumerate(folder_parts, start=1)}
 
-        # 補齊原本未入標籤表的頂層資料夾（如 parts[0]）與對應層級
+        parent_id: int | None = None
         for lvl, seg in enumerate(folder_parts, start=1):
-            conn.execute("INSERT OR IGNORE INTO tags(name, kind) VALUES (?, 'folder')", (seg,))
-            tid = conn.execute("SELECT id FROM tags WHERE name = ? AND kind = 'folder'", (seg,)).fetchone()["id"]
+            # 優先尋找同 parent_id 的資料夾標籤；若尚未建立父子鏈，承接同名的無父節點舊標籤
+            row = conn.execute(
+                "SELECT id FROM tags WHERE kind = 'folder' AND name = ? AND COALESCE(parent_id, 0) = ?",
+                (seg, parent_id or 0),
+            ).fetchone()
+            if row is not None:
+                tid = int(row["id"])
+            else:
+                orphan = None
+                if parent_id is not None:
+                    orphan = conn.execute(
+                        """
+                        SELECT t.id FROM tags t
+                        JOIN document_tags dt ON dt.tag_id = t.id
+                        WHERE t.kind = 'folder' AND t.name = ? AND t.parent_id IS NULL AND dt.document_id = ?
+                        LIMIT 1
+                        """,
+                        (seg, d["id"]),
+                    ).fetchone()
+                if orphan is not None:
+                    tid = int(orphan["id"])
+                    conn.execute("UPDATE tags SET parent_id = ? WHERE id = ?", (parent_id, tid))
+                else:
+                    cur = conn.execute(
+                        "INSERT INTO tags (name, kind, parent_id) VALUES (?, 'folder', ?)",
+                        (seg, parent_id),
+                    )
+                    tid = int(cur.lastrowid)
+
             existing = conn.execute(
-                "SELECT level, removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
+                "SELECT removed, level FROM document_tags WHERE document_id = ? AND tag_id = ?",
                 (d["id"], tid),
             ).fetchone()
             if existing is None:
@@ -270,32 +281,111 @@ def _backfill_folder_tag_levels(conn: sqlite3.Connection) -> None:
                     """,
                     (d["id"], tid, lvl),
                 )
-            elif existing["level"] <= 0:
+            elif int(existing["level"]) != lvl:
                 conn.execute(
                     "UPDATE document_tags SET level = ? WHERE document_id = ? AND tag_id = ?",
                     (lvl, d["id"], tid),
                 )
+            parent_id = tid
 
-        # 其餘不在原路徑中但 level=0 的手動資料夾標籤，順排補到尾端層級
-        extra = conn.execute(
-            """
-            SELECT dt.tag_id, t.name
-            FROM document_tags dt
-            JOIN tags t ON t.id = dt.tag_id
-            WHERE dt.document_id = ? AND t.kind = 'folder' AND dt.level <= 0
-            ORDER BY t.name
-            """,
-            (d["id"],),
-        ).fetchall()
-        next_lvl = len(folder_parts) + 1
-        for r in extra:
-            lvl = pos_map.get(r["name"], next_lvl)
-            if r["name"] not in pos_map:
-                next_lvl += 1
+    sync_folder_tag_levels(conn)
+
+
+def migrate_schema(conn: sqlite3.Connection) -> None:
+    """冪等升級既有資料庫結構（document_tags 來源／防覆蓋／層級，與 tags.kind ＋ tags.parent_id 父子樹）。"""
+    changed = False
+
+    dt_cols = {r["name"] for r in conn.execute("PRAGMA table_info(document_tags)").fetchall()}
+    if "source" not in dt_cols:
+        conn.execute("ALTER TABLE document_tags ADD COLUMN source TEXT NOT NULL DEFAULT 'folder'")
+        changed = True
+    if "removed" not in dt_cols:
+        conn.execute("ALTER TABLE document_tags ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
+        changed = True
+    if "level" not in dt_cols:
+        conn.execute("ALTER TABLE document_tags ADD COLUMN level INTEGER NOT NULL DEFAULT 0")
+        changed = True
+    if "updated_at" not in dt_cols:
+        conn.execute("ALTER TABLE document_tags ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+        conn.execute("UPDATE document_tags SET updated_at = datetime('now') WHERE updated_at = ''")
+        changed = True
+
+    tag_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tags)").fetchall()}
+    need_rebuild_tags = False
+    added_parent = False
+    if "kind" not in tag_cols or "parent_id" not in tag_cols:
+        need_rebuild_tags = True
+        added_parent = "parent_id" not in tag_cols
+
+    if need_rebuild_tags:
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
             conn.execute(
-                "UPDATE document_tags SET level = ? WHERE document_id = ? AND tag_id = ?",
-                (lvl, d["id"], r["tag_id"]),
+                """
+                CREATE TABLE tags_new (
+                    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name      TEXT NOT NULL,
+                    kind      TEXT NOT NULL DEFAULT 'curated' CHECK (kind IN ('curated', 'folder')),
+                    parent_id INTEGER REFERENCES tags_new(id) ON DELETE SET NULL
+                )
+                """
             )
+            if "kind" in tag_cols:
+                conn.execute(
+                    """
+                    INSERT INTO tags_new (id, name, kind, parent_id)
+                    SELECT id, name, kind, NULL FROM tags
+                    """
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO tags_new (id, name, kind, parent_id)
+                    SELECT t.id, t.name,
+                           CASE
+                               WHEN EXISTS (
+                                   SELECT 1 FROM document_tags dt
+                                   WHERE dt.tag_id = t.id AND dt.source = 'folder'
+                               ) THEN 'folder'
+                               ELSE 'curated'
+                           END,
+                           NULL
+                    FROM tags t
+                    """
+                )
+            conn.execute("DROP TABLE tags")
+            conn.execute("ALTER TABLE tags_new RENAME TO tags")
+            conn.commit()
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+        changed = True
+
+    # 以表達式唯一索引確保同類別、同父節點下名稱唯一（不同父資料夾底下可允許同名子資料夾）
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_unique_path ON tags(kind, COALESCE(parent_id, 0), name)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tags_kind ON tags(kind, name)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tags_parent ON tags(parent_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_tags_active ON document_tags(document_id, removed)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_tags_tag ON document_tags(tag_id, removed)")
+
+    if added_parent:
+        _backfill_folder_tag_parents(conn)
+        changed = True
+    else:
+        # 確保 level 快取欄一致
+        unleveled = conn.execute(
+            """
+            SELECT COUNT(*) FROM document_tags dt
+            JOIN tags t ON t.id = dt.tag_id
+            WHERE t.kind = 'folder' AND dt.level <= 0
+            """
+        ).fetchone()[0]
+        if unleveled > 0:
+            sync_folder_tag_levels(conn)
+            changed = True
+
+    if changed:
+        conn.commit()
 
 
 def connect(db_path: pathlib.Path) -> sqlite3.Connection:
@@ -308,26 +398,83 @@ def connect(db_path: pathlib.Path) -> sqlite3.Connection:
     return conn
 
 
-def ensure_tag(conn: sqlite3.Connection, name: str, *, kind: str = "curated") -> int:
+def ensure_tag(
+    conn: sqlite3.Connection,
+    name: str,
+    *,
+    kind: str = "curated",
+    parent_id: int | None = None,
+) -> int:
     clean = name.strip()
     if not clean:
         raise ValueError("標籤名稱不可為空")
     k = _validate_kind(kind)
-    conn.execute("INSERT OR IGNORE INTO tags(name, kind) VALUES (?, ?)", (clean, k))
-    return conn.execute("SELECT id FROM tags WHERE name = ? AND kind = ?", (clean, k)).fetchone()["id"]
-
-
-def _next_folder_level(conn: sqlite3.Connection, document_id: int) -> int:
+    pid = int(parent_id) if (k == "folder" and parent_id is not None) else None
+    if pid is not None:
+        prow = conn.execute("SELECT id, kind FROM tags WHERE id = ?", (pid,)).fetchone()
+        if prow is None or prow["kind"] != "folder":
+            raise ValueError(f"無效的上層資料夾標籤 ID：{pid}")
     row = conn.execute(
-        """
-        SELECT COALESCE(MAX(dt.level), 0) AS max_lvl
-        FROM document_tags dt
-        JOIN tags t ON t.id = dt.tag_id
-        WHERE dt.document_id = ? AND dt.removed = 0 AND t.kind = 'folder'
-        """,
-        (document_id,),
+        "SELECT id FROM tags WHERE kind = ? AND COALESCE(parent_id, 0) = ? AND name = ?",
+        (k, pid or 0, clean),
     ).fetchone()
-    return int(row["max_lvl"]) + 1
+    if row is not None:
+        return int(row["id"])
+    cur = conn.execute(
+        "INSERT INTO tags (name, kind, parent_id) VALUES (?, ?, ?)",
+        (clean, k, pid),
+    )
+    return int(cur.lastrowid)
+
+
+def _find_folder_tag_id(conn: sqlite3.Connection, name: str, parent_id: int | None = None) -> int | None:
+    clean = name.strip()
+    if parent_id is not None:
+        r = conn.execute(
+            "SELECT id FROM tags WHERE kind = 'folder' AND COALESCE(parent_id, 0) = ? AND name = ?",
+            (int(parent_id), clean),
+        ).fetchone()
+        return int(r["id"]) if r else None
+    r = conn.execute(
+        "SELECT id FROM tags WHERE kind = 'folder' AND name = ? ORDER BY COALESCE(parent_id, 0) ASC, id ASC LIMIT 1",
+        (clean,),
+    ).fetchone()
+    return int(r["id"]) if r else None
+
+
+def _ensure_ancestors_attached(conn: sqlite3.Connection, document_id: int, folder_tag_id: int, *, source: str) -> None:
+    """套用某個資料夾標籤時，自動補齊其整條上層父資料夾鏈，確保目錄樹與篩選一致。"""
+    tree = compute_folder_tag_tree(conn)
+    info = tree.get(folder_tag_id)
+    if not info:
+        return
+    for anc_id in info["ancestor_ids"]:
+        anc_lvl = tree[anc_id]["level"]
+        if source == "manual":
+            conn.execute(
+                """
+                INSERT INTO document_tags (document_id, tag_id, source, removed, level, updated_at)
+                VALUES (?, ?, 'manual', 0, ?, datetime('now'))
+                ON CONFLICT(document_id, tag_id) DO UPDATE SET
+                    removed = 0,
+                    level = excluded.level,
+                    updated_at = datetime('now')
+                """,
+                (document_id, anc_id, anc_lvl),
+            )
+        else:
+            row = conn.execute(
+                "SELECT removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
+                (document_id, anc_id),
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    """
+                    INSERT INTO document_tags (document_id, tag_id, source, removed, level, updated_at)
+                    VALUES (?, ?, ?, 0, ?, datetime('now'))
+                    """,
+                    (document_id, anc_id, source, anc_lvl),
+                )
 
 
 def attach_auto_tag(
@@ -337,14 +484,18 @@ def attach_auto_tag(
     *,
     source: str = "folder",
     kind: str | None = None,
+    parent_id: int | None = None,
     level: int | None = None,
-) -> None:
-    """寫入自動標籤（source='folder' 歸入資料夾標籤並記層級；source='rule' 預設歸入正式標籤）；已人工移除或人工調層級者不覆蓋。"""
+) -> int:
+    """寫入自動標籤（source='folder' 建立父子鏈；source='rule' 預設歸入正式標籤）；已人工移除或調整者不覆蓋。"""
     eff_kind = _validate_kind(kind or ("folder" if source == "folder" else "curated"))
-    eff_level = max(1, int(level)) if (eff_kind == "folder" and level is not None) else (
-        _next_folder_level(conn, document_id) if eff_kind == "folder" else 0
-    )
-    tid = ensure_tag(conn, tag_name, kind=eff_kind)
+    tid = ensure_tag(conn, tag_name, kind=eff_kind, parent_id=parent_id if eff_kind == "folder" else None)
+    if eff_kind == "folder":
+        tree = compute_folder_tag_tree(conn)
+        eff_level = tree[tid]["level"] if tid in tree else max(1, int(level or 1))
+    else:
+        eff_level = 0
+
     row = conn.execute(
         "SELECT source, removed, level FROM document_tags WHERE document_id = ? AND tag_id = ?",
         (document_id, tid),
@@ -367,6 +518,18 @@ def attach_auto_tag(
                 """,
                 (source, eff_level, document_id, tid),
             )
+    return tid
+
+
+def attach_folder_path(conn: sqlite3.Connection, document_id: int, folder_parts: list[str], *, source: str = "folder") -> list[int]:
+    """依序寫入一整條父子資料夾標籤鏈（L1 → L2 → … → LN），回傳各層 tag_id。"""
+    ids: list[int] = []
+    parent_id: int | None = None
+    for lvl, seg in enumerate(folder_parts, start=1):
+        tid = attach_auto_tag(conn, document_id, seg, source=source, kind="folder", parent_id=parent_id, level=lvl)
+        ids.append(tid)
+        parent_id = tid
+    return ids
 
 
 def add_manual_tag(
@@ -375,24 +538,29 @@ def add_manual_tag(
     tag_name: str,
     *,
     kind: str = "curated",
-    level: int | None = None,
+    parent_id: int | None = None,
+    tag_id: int | None = None,
 ) -> dict[str, Any]:
-    """人工新增或復原文件標籤（正式標籤 level=0；資料夾標籤未指定 level 時保留原層級或接在最後一層）。"""
+    """人工新增或復原文件標籤；資料夾標籤可指定 parent_id 或直接傳既有的 tag_id，並自動補齊上層父鏈。"""
     k = _validate_kind(kind)
-    tid = ensure_tag(conn, tag_name, kind=k)
-    existing = conn.execute(
-        "SELECT level FROM document_tags WHERE document_id = ? AND tag_id = ?",
-        (document_id, tid),
-    ).fetchone()
+    if tag_id is not None:
+        row = conn.execute("SELECT id, name, kind, parent_id FROM tags WHERE id = ?", (int(tag_id),)).fetchone()
+        if row is None or row["kind"] != k:
+            raise ValueError(f"找不到指定的標籤 ID：{tag_id}")
+        tid = int(row["id"])
+        clean_name = str(row["name"])
+    else:
+        clean_name = tag_name.strip()
+        tid = ensure_tag(conn, clean_name, kind=k, parent_id=parent_id if k == "folder" else None)
+
     if k == "folder":
-        if level is not None:
-            eff_level = max(1, int(level))
-        elif existing is not None and int(existing["level"]) > 0:
-            eff_level = int(existing["level"])
-        else:
-            eff_level = _next_folder_level(conn, document_id)
+        tree = compute_folder_tag_tree(conn)
+        info = tree[tid]
+        eff_level = info["level"]
+        _ensure_ancestors_attached(conn, document_id, tid, source="manual")
     else:
         eff_level = 0
+        info = None
 
     conn.execute(
         """
@@ -406,70 +574,137 @@ def add_manual_tag(
         """,
         (document_id, tid, eff_level),
     )
-    return {"tag_id": tid, "name": tag_name.strip(), "kind": k, "level": eff_level, "source": "manual"}
+    return {
+        "tag_id": tid,
+        "name": clean_name,
+        "kind": k,
+        "level": eff_level,
+        "parent_id": info["parent_id"] if info else None,
+        "path": info["path"] if info else clean_name,
+        "source": "manual",
+    }
 
 
-def set_folder_tag_level(
+def set_folder_tag_parent(
     conn: sqlite3.Connection,
-    document_id: int,
-    tag_name: str,
-    level: int,
+    tag_id: int,
+    new_parent_id: int | None,
 ) -> dict[str, Any]:
-    """更新單份文件某個資料夾標籤的層級（1 起算），標記為 manual 以防重掃覆蓋。"""
-    eff_level = max(1, int(level))
-    clean = tag_name.strip()
-    row = conn.execute("SELECT id FROM tags WHERE name = ? AND kind = 'folder'", (clean,)).fetchone()
-    if row is None:
-        raise ValueError(f"找不到資料夾標籤：{clean}")
-    tid = row["id"]
-    existing = conn.execute(
-        "SELECT removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
-        (document_id, tid),
+    """更改某個資料夾標籤的上層父資料夾（parent_id；None 表示升至頂層 L1），含防循環檢查並自動同步子樹層級與文件祖先鏈。"""
+    tid = int(tag_id)
+    row = conn.execute("SELECT id, name, kind, parent_id FROM tags WHERE id = ?", (tid,)).fetchone()
+    if row is None or row["kind"] != "folder":
+        raise ValueError(f"找不到資料夾標籤 ID：{tid}")
+
+    pid = int(new_parent_id) if new_parent_id is not None else None
+    if pid is not None:
+        if pid == tid:
+            raise ValueError("資料夾標籤不可設為自己的上層")
+        prow = conn.execute("SELECT id, kind FROM tags WHERE id = ?", (pid,)).fetchone()
+        if prow is None or prow["kind"] != "folder":
+            raise ValueError(f"找不到上層資料夾標籤 ID：{pid}")
+        tree = compute_folder_tag_tree(conn)
+        if tid in tree.get(pid, {}).get("ancestor_ids", []):
+            raise ValueError("不可將資料夾移到自己的子資料夾底下（會造成循環）")
+
+    # 檢查目標上層下是否已有同名資料夾標籤；若存在則改走合併
+    dup = conn.execute(
+        "SELECT id FROM tags WHERE kind = 'folder' AND COALESCE(parent_id, 0) = ? AND name = ? AND id != ?",
+        (pid or 0, row["name"], tid),
     ).fetchone()
-    if existing is None:
-        raise ValueError(f"文件 D{document_id:04d} 未套用資料夾標籤：{clean}")
-    conn.execute(
-        """
-        UPDATE document_tags
-        SET level = ?, source = 'manual', updated_at = datetime('now')
-        WHERE document_id = ? AND tag_id = ?
-        """,
-        (eff_level, document_id, tid),
-    )
-    return {"document_id": document_id, "name": clean, "kind": "folder", "level": eff_level}
+    if dup is not None:
+        raise ValueError(f"目標上層底下已存在同名資料夾標籤「{row['name']}」，請改用合併功能")
+
+    conn.execute("UPDATE tags SET parent_id = ? WHERE id = ?", (pid, tid))
+    sync_folder_tag_levels(conn)
+
+    # 對所有已套用此標籤（含其子孫）的文件，補齊新上層祖先鏈
+    tree = compute_folder_tag_tree(conn)
+    subtree_ids = [t for t, info in tree.items() if t == tid or tid in info["ancestor_ids"]]
+    placeholders = ",".join("?" for _ in subtree_ids)
+    affected_docs = [
+        int(r["document_id"])
+        for r in conn.execute(
+            f"SELECT DISTINCT document_id FROM document_tags WHERE removed = 0 AND tag_id IN ({placeholders})",
+            subtree_ids,
+        ).fetchall()
+    ]
+    for doc_id in affected_docs:
+        _ensure_ancestors_attached(conn, doc_id, tid, source="manual")
+
+    updated = tree[tid]
+    return {
+        "tag_id": tid,
+        "name": updated["name"],
+        "parent_id": updated["parent_id"],
+        "parent_name": updated["parent_name"],
+        "level": updated["level"],
+        "path": updated["path"],
+        "affected_docs": affected_docs,
+    }
 
 
 def remove_manual_tag(
     conn: sqlite3.Connection,
     document_id: int,
-    tag_name: str,
+    tag_name: str = "",
     *,
     kind: str | None = None,
+    tag_id: int | None = None,
 ) -> bool:
-    """人工移除文件標籤：標記 removed=1（防重掃還原）；未指定 kind 時依序比對 curated 與 folder。"""
-    clean = tag_name.strip()
-    kinds_to_try = [_validate_kind(kind)] if kind else ["curated", "folder"]
-    for k in kinds_to_try:
-        row = conn.execute("SELECT id FROM tags WHERE name = ? AND kind = ?", (clean, k)).fetchone()
-        if row is None:
-            continue
-        tid = row["id"]
+    """人工移除文件標籤（標記 removed=1 防重掃還原）；若移除資料夾標籤，一併移除該文件上其子資料夾標籤以維持樹結構一致。"""
+    target_ids: list[int] = []
+    if tag_id is not None:
+        r = conn.execute("SELECT id, kind FROM tags WHERE id = ?", (int(tag_id),)).fetchone()
+        if r is not None:
+            target_ids.append(int(r["id"]))
+            resolved_kind = str(r["kind"])
+        else:
+            return False
+    else:
+        clean = tag_name.strip()
+        kinds_to_try = [_validate_kind(kind)] if kind else ["curated", "folder"]
+        resolved_kind = ""
+        for k in kinds_to_try:
+            rows = conn.execute(
+                """
+                SELECT t.id FROM tags t
+                JOIN document_tags dt ON dt.tag_id = t.id
+                WHERE dt.document_id = ? AND dt.removed = 0 AND t.kind = ? AND t.name = ?
+                """,
+                (document_id, k, clean),
+            ).fetchall()
+            if rows:
+                target_ids = [int(r["id"]) for r in rows]
+                resolved_kind = k
+                break
+        if not target_ids:
+            return False
+
+    ids_to_remove = set(target_ids)
+    if resolved_kind == "folder":
+        tree = compute_folder_tag_tree(conn)
+        for tid, info in tree.items():
+            if any(t in info["ancestor_ids"] for t in target_ids):
+                ids_to_remove.add(tid)
+
+    changed = False
+    for tid in ids_to_remove:
         existing = conn.execute(
-            "SELECT source, removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
+            "SELECT removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
             (document_id, tid),
         ).fetchone()
-        if existing is None or existing["removed"] == 1:
-            continue
-        conn.execute(
-            """
-            UPDATE document_tags
-            SET removed = 1, source = 'manual', updated_at = datetime('now')
-            WHERE document_id = ? AND tag_id = ?
-            """,
-            (document_id, tid),
-        )
-        return True
-    return False
+        if existing is not None and existing["removed"] == 0:
+            conn.execute(
+                """
+                UPDATE document_tags
+                SET removed = 1, source = 'manual', updated_at = datetime('now')
+                WHERE document_id = ? AND tag_id = ?
+                """,
+                (document_id, tid),
+            )
+            changed = True
+    return changed
 
 
 def rename_tag(
@@ -478,23 +713,42 @@ def rename_tag(
     new_name: str,
     *,
     kind: str = "curated",
+    tag_id: int | None = None,
 ) -> dict[str, Any]:
-    """同類別內全域改名標籤；若目標名稱於同類別已存在則自動合併。"""
+    """同類別內全域改名標籤；若同父節點下目標名稱已存在則自動合併。"""
     k = _validate_kind(kind)
-    old_clean = old_name.strip()
     new_clean = new_name.strip()
-    if not old_clean or not new_clean:
-        raise ValueError("原標籤與新標籤名稱不可為空")
-    if old_clean == new_clean:
-        return {"action": "noop", "name": new_clean, "kind": k}
-    old_row = conn.execute("SELECT id FROM tags WHERE name = ? AND kind = ?", (old_clean, k)).fetchone()
+    if not new_clean:
+        raise ValueError("新標籤名稱不可為空")
+
+    if tag_id is not None:
+        old_row = conn.execute("SELECT id, name, parent_id FROM tags WHERE id = ? AND kind = ?", (int(tag_id), k)).fetchone()
+    else:
+        old_clean = old_name.strip()
+        if not old_clean:
+            raise ValueError("原標籤名稱不可為空")
+        old_row = conn.execute(
+            "SELECT id, name, parent_id FROM tags WHERE name = ? AND kind = ? ORDER BY COALESCE(parent_id, 0) ASC, id ASC LIMIT 1",
+            (old_clean, k),
+        ).fetchone()
+
     if old_row is None:
-        raise ValueError(f"找不到 {k} 類別標籤：{old_clean}")
-    new_row = conn.execute("SELECT id FROM tags WHERE name = ? AND kind = ?", (new_clean, k)).fetchone()
-    if new_row is not None:
-        return merge_tags(conn, old_clean, new_clean, kind=k)
-    conn.execute("UPDATE tags SET name = ? WHERE id = ?", (new_clean, old_row["id"]))
-    return {"action": "renamed", "old_name": old_clean, "new_name": new_clean, "kind": k}
+        raise ValueError(f"找不到 {k} 類別標籤：{old_name or tag_id}")
+    old_id = int(old_row["id"])
+    old_actual = str(old_row["name"])
+    pid = old_row["parent_id"]
+    if old_actual == new_clean:
+        return {"action": "noop", "tag_id": old_id, "name": new_clean, "kind": k}
+
+    dup = conn.execute(
+        "SELECT id FROM tags WHERE kind = ? AND COALESCE(parent_id, 0) = ? AND name = ? AND id != ?",
+        (k, pid or 0, new_clean, old_id),
+    ).fetchone()
+    if dup is not None:
+        return merge_tags(conn, old_actual, new_clean, kind=k, src_tag_id=old_id, dst_tag_id=int(dup["id"]))
+
+    conn.execute("UPDATE tags SET name = ? WHERE id = ?", (new_clean, old_id))
+    return {"action": "renamed", "tag_id": old_id, "old_name": old_actual, "new_name": new_clean, "kind": k}
 
 
 def merge_tags(
@@ -503,18 +757,51 @@ def merge_tags(
     dst_name: str,
     *,
     kind: str = "curated",
+    src_tag_id: int | None = None,
+    dst_tag_id: int | None = None,
 ) -> dict[str, Any]:
-    """將同類別內 src_name 標籤合併至 dst_name，再刪除 src_name。"""
+    """將同類別內 src 標籤合併至 dst（若為資料夾標籤亦把 src 的子資料夾轉掛至 dst），再刪除 src。"""
     k = _validate_kind(kind)
-    src_clean = src_name.strip()
-    dst_clean = dst_name.strip()
-    if not src_clean or not dst_clean or src_clean == dst_clean:
-        raise ValueError("來源與目標標籤必須為兩個不同的非空名稱")
-    src_row = conn.execute("SELECT id FROM tags WHERE name = ? AND kind = ?", (src_clean, k)).fetchone()
+    if src_tag_id is not None:
+        src_row = conn.execute("SELECT id, name FROM tags WHERE id = ? AND kind = ?", (int(src_tag_id), k)).fetchone()
+    else:
+        src_row = conn.execute(
+            "SELECT id, name FROM tags WHERE name = ? AND kind = ? ORDER BY id ASC LIMIT 1",
+            (src_name.strip(), k),
+        ).fetchone()
     if src_row is None:
-        raise ValueError(f"找不到 {k} 類別來源標籤：{src_clean}")
-    dst_id = ensure_tag(conn, dst_clean, kind=k)
-    src_id = src_row["id"]
+        raise ValueError(f"找不到 {k} 類別來源標籤：{src_name or src_tag_id}")
+    src_id = int(src_row["id"])
+    src_actual = str(src_row["name"])
+
+    if dst_tag_id is not None:
+        dst_row = conn.execute("SELECT id, name FROM tags WHERE id = ? AND kind = ?", (int(dst_tag_id), k)).fetchone()
+        if dst_row is None:
+            raise ValueError(f"找不到目標標籤 ID：{dst_tag_id}")
+        dst_id = int(dst_row["id"])
+        dst_actual = str(dst_row["name"])
+    else:
+        dst_actual = dst_name.strip()
+        if not dst_actual:
+            raise ValueError("目標標籤名稱不可為空")
+        dst_id = ensure_tag(conn, dst_actual, kind=k)
+
+    if src_id == dst_id:
+        raise ValueError("來源與目標標籤不可相同")
+
+    if k == "folder":
+        tree = compute_folder_tag_tree(conn)
+        if src_id in tree.get(dst_id, {}).get("ancestor_ids", []):
+            raise ValueError("不可將上層資料夾合併進自己的子資料夾")
+        # 將 src 底下的子資料夾轉掛至 dst
+        children = conn.execute("SELECT id, name FROM tags WHERE kind = 'folder' AND parent_id = ?", (src_id,)).fetchall()
+        for ch in children:
+            conflict = conn.execute(
+                "SELECT id FROM tags WHERE kind = 'folder' AND COALESCE(parent_id, 0) = ? AND name = ?",
+                (dst_id, ch["name"]),
+            ).fetchone()
+            if conflict is None:
+                conn.execute("UPDATE tags SET parent_id = ? WHERE id = ?", (dst_id, ch["id"]))
 
     rows = conn.execute(
         "SELECT document_id, source, removed, level FROM document_tags WHERE tag_id = ?",
@@ -548,7 +835,9 @@ def merge_tags(
             moved += 1
 
     conn.execute("DELETE FROM tags WHERE id = ?", (src_id,))
-    return {"action": "merged", "src_name": src_clean, "dst_name": dst_clean, "kind": k, "affected_docs": moved}
+    if k == "folder":
+        sync_folder_tag_levels(conn)
+    return {"action": "merged", "src_name": src_actual, "dst_name": dst_actual, "kind": k, "affected_docs": moved}
 
 
 def rebuild_page_fts(conn: sqlite3.Connection, page_id: int) -> None:
@@ -664,11 +953,12 @@ def search_blocks(
     *,
     tag: str | None = None,
     tag_kind: str | None = None,
+    tag_id: int | None = None,
     doc_id: int | None = None,
     lang: str = "all",
     limit: int = 50,
 ) -> list[dict[str, Any]]:
-    """使用 SQLite FTS5 執行中英文全文檢索；支援依標籤與標籤類別（curated／folder）篩選。"""
+    """使用 SQLite FTS5 執行中英文全文檢索；支援依標籤 ID 或名稱＋類別篩選。"""
     q = query.strip()
     if not q:
         return []
@@ -680,7 +970,17 @@ def search_blocks(
     if doc_id is not None:
         where_extra.append("p.document_id = ?")
         params.append(doc_id)
-    if tag:
+    if tag_id is not None:
+        where_extra.append(
+            """
+            EXISTS (
+                SELECT 1 FROM document_tags dt
+                WHERE dt.document_id = d.id AND dt.removed = 0 AND dt.tag_id = ?
+            )
+            """
+        )
+        params.append(int(tag_id))
+    elif tag:
         if tag_kind and tag_kind in VALID_TAG_KINDS:
             where_extra.append(
                 """

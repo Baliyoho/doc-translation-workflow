@@ -16,12 +16,13 @@ if str(_SRC_DIR) not in sys.path:
 
 from db import (
     add_manual_tag,
+    compute_folder_tag_tree,
     connect,
     merge_tags,
     remove_manual_tag,
     rename_tag,
     search_blocks,
-    set_folder_tag_level,
+    set_folder_tag_parent,
     strip_html_text,
 )
 from export_md import doc_filename, export_docs_md
@@ -102,13 +103,14 @@ def cmd_stats(args: argparse.Namespace) -> int:
 
 def cmd_tags(args: argparse.Namespace) -> int:
     conn = connect(args.data_root / "db" / "archive.sqlite")
+    folder_tree = compute_folder_tag_tree(conn)
     where = []
     params: list[Any] = []
     if args.kind != "all":
         where.append("t.kind = ?")
         params.append(args.kind)
     sql = f"""
-        SELECT t.id, t.name, t.kind,
+        SELECT t.id, t.name, t.kind, t.parent_id,
                COUNT(CASE WHEN dt.removed = 0 THEN 1 END) AS doc_count
         FROM tags t
         LEFT JOIN document_tags dt ON dt.tag_id = t.id
@@ -117,9 +119,28 @@ def cmd_tags(args: argparse.Namespace) -> int:
     """
     if not args.all:
         sql += " HAVING doc_count > 0"
-    sql += " ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, doc_count DESC, t.name ASC"
     rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
     conn.close()
+
+    for r in rows:
+        if r["kind"] == "folder" and r["id"] in folder_tree:
+            info = folder_tree[r["id"]]
+            r["level"] = info["level"]
+            r["parent_name"] = info["parent_name"]
+            r["path"] = info["path"]
+        else:
+            r["level"] = 0
+            r["parent_name"] = None
+            r["path"] = r["name"]
+
+    rows.sort(
+        key=lambda r: (
+            0 if r["kind"] == "curated" else 1,
+            r["path"] if r["kind"] == "folder" else "",
+            -r["doc_count"],
+            r["name"],
+        )
+    )
 
     def fmt(items: list[dict[str, Any]]) -> None:
         if not items:
@@ -128,15 +149,17 @@ def cmd_tags(args: argparse.Namespace) -> int:
         curated = [r for r in items if r["kind"] == "curated"]
         folder = [r for r in items if r["kind"] == "folder"]
         if curated:
-            print("【正式歸類標籤】")
+            print("【正式標籤】")
             for r in curated:
-                print(f"  [{r['doc_count']:>3} 份] {r['name']}")
+                print(f"  [{r['doc_count']:>3} 份] #{r['id']} {r['name']}")
         if folder:
             if curated:
                 print()
-            print("【原資料夾標籤】")
+            print("【資料夾標籤（父子階層）】")
             for r in folder:
-                print(f"  [{r['doc_count']:>3} 份] {r['name']}")
+                indent = "  " * (r["level"] - 1)
+                prefix = "└ " if r["level"] > 1 else ""
+                print(f"  {indent}{prefix}L{r['level']} {r['name']}  (#{r['id']}, {r['doc_count']} 份)")
 
     _print_output(rows, args.json, fmt)
     return 0
@@ -183,10 +206,11 @@ def cmd_docs(args: argparse.Namespace) -> int:
     params.append(args.limit)
     docs = [dict(r) for r in conn.execute(sql, params).fetchall()]
 
+    folder_tree = compute_folder_tag_tree(conn)
     for d in docs:
         trows = conn.execute(
             """
-            SELECT t.name, t.kind, dt.source, dt.level
+            SELECT t.id, t.name, t.kind, t.parent_id, dt.source, dt.level
             FROM document_tags dt
             JOIN tags t ON t.id = dt.tag_id
             WHERE dt.document_id = ? AND dt.removed = 0
@@ -197,7 +221,17 @@ def cmd_docs(args: argparse.Namespace) -> int:
         fname = doc_filename(d["id"], d["title"])
         d["doc_code"] = f"D{d['id']:04d}"
         d["curated_tags"] = [r["name"] for r in trows if r["kind"] == "curated"]
-        d["folder_tags"] = [{"name": r["name"], "level": r["level"]} for r in trows if r["kind"] == "folder"]
+        d["folder_tags"] = [
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "parent_id": r["parent_id"],
+                "level": folder_tree[r["id"]]["level"] if r["id"] in folder_tree else r["level"],
+                "path": folder_tree[r["id"]]["path"] if r["id"] in folder_tree else r["name"],
+            }
+            for r in trows
+            if r["kind"] == "folder"
+        ]
         d["tags"] = d["curated_tags"] + [r["name"] for r in trows if r["kind"] == "folder"]
         d["en_md"] = f"docs_md/en/{fname}"
         d["zh_md"] = f"docs_md/zh/{fname}"
@@ -363,11 +397,12 @@ def cmd_tag(args: argparse.Namespace) -> int:
 
     if args.tag_cmd == "list":
         did = parse_doc_id(args.doc_ref)
+        folder_tree = compute_folder_tag_tree(conn)
         rows = [
             dict(r)
             for r in conn.execute(
                 """
-                SELECT t.name, t.kind, dt.source, dt.level, dt.removed, dt.updated_at
+                SELECT t.id, t.name, t.kind, t.parent_id, dt.source, dt.level, dt.removed, dt.updated_at
                 FROM document_tags dt
                 JOIN tags t ON t.id = dt.tag_id
                 WHERE dt.document_id = ?
@@ -377,13 +412,24 @@ def cmd_tag(args: argparse.Namespace) -> int:
             ).fetchall()
         ]
         conn.close()
+        for r in rows:
+            if r["kind"] == "folder" and r["id"] in folder_tree:
+                r["level"] = folder_tree[r["id"]]["level"]
+                r["parent_name"] = folder_tree[r["id"]]["parent_name"]
+                r["path"] = folder_tree[r["id"]]["path"]
+            else:
+                r["parent_name"] = None
+                r["path"] = r["name"]
 
         def fmt_list(items: list[dict[str, Any]]) -> None:
             print(f"D{did:04d} 標籤狀態：")
             for r in items:
-                k_lbl = "正式" if r["kind"] == "curated" else f"資料夾 L{r['level']}"
                 status = "已移除" if r["removed"] else "啟用"
-                print(f"  - [{k_lbl}] {r['name']}  ({r['source']} / {status})")
+                if r["kind"] == "curated":
+                    print(f"  - [正式] #{r['id']} {r['name']}  ({r['source']} / {status})")
+                else:
+                    p_txt = f" ← {r['parent_name']}" if r["parent_name"] else "（頂層）"
+                    print(f"  - [資料夾 L{r['level']}] #{r['id']} {r['name']}{p_txt}  ({r['source']} / {status})")
 
         _print_output(rows, args.json, fmt_list)
         return 0
@@ -391,12 +437,12 @@ def cmd_tag(args: argparse.Namespace) -> int:
     sync_doc_ids: list[int] | None = None
     if args.tag_cmd == "add":
         did = parse_doc_id(args.doc_ref)
-        res = add_manual_tag(conn, did, args.tag_name, kind=args.kind, level=args.level)
+        res = add_manual_tag(conn, did, args.tag_name, kind=args.kind, parent_id=args.parent_id)
         sync_doc_ids = [did]
-    elif args.tag_cmd == "set-level":
-        did = parse_doc_id(args.doc_ref)
-        res = set_folder_tag_level(conn, did, args.tag_name, args.level)
-        sync_doc_ids = [did]
+    elif args.tag_cmd == "set-parent":
+        new_pid = None if str(args.parent_id).lower() in ("none", "root", "0", "") else int(args.parent_id)
+        res = set_folder_tag_parent(conn, args.tag_id, new_pid)
+        sync_doc_ids = None
     elif args.tag_cmd == "remove":
         did = parse_doc_id(args.doc_ref)
         ok = remove_manual_tag(conn, did, args.tag_name, kind=args.kind)
@@ -529,16 +575,15 @@ def build_parser() -> argparse.ArgumentParser:
     pt_add.add_argument("doc_ref")
     pt_add.add_argument("tag_name")
     pt_add.add_argument("--kind", choices=["curated", "folder"], default="curated")
-    pt_add.add_argument("--level", type=int, default=None, help="資料夾標籤層級（1 起算，僅 kind=folder 適用）")
+    pt_add.add_argument("--parent-id", type=int, default=None, help="上層資料夾標籤 ID（僅 kind=folder 適用；省略為頂層 L1）")
     pt_add.add_argument("--no-sync-md", action="store_true")
     pt_add.set_defaults(func=cmd_tag)
 
-    pt_lvl = tag_sub.add_parser("set-level", parents=[common], help="調整文件資料夾標籤的層級（1 起算）")
-    pt_lvl.add_argument("doc_ref")
-    pt_lvl.add_argument("tag_name")
-    pt_lvl.add_argument("level", type=int)
-    pt_lvl.add_argument("--no-sync-md", action="store_true")
-    pt_lvl.set_defaults(func=cmd_tag)
+    pt_par = tag_sub.add_parser("set-parent", parents=[common], help="調整資料夾標籤的上層父節點（傳 root 表示升為 L1）")
+    pt_par.add_argument("tag_id", type=int)
+    pt_par.add_argument("parent_id", help="新的上層資料夾標籤 ID，或輸入 root 升為頂層 L1")
+    pt_par.add_argument("--no-sync-md", action="store_true")
+    pt_par.set_defaults(func=cmd_tag)
 
     pt_rm = tag_sub.add_parser("remove", parents=[common], help="移除文件標籤（防重掃還原）")
     pt_rm.add_argument("doc_ref")

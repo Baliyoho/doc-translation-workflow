@@ -19,7 +19,7 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from db import add_manual_tag, attach_auto_tag, connect, rebuild_all_fts, remove_manual_tag, search_blocks
+from db import add_manual_tag, attach_auto_tag, attach_folder_path, connect, rebuild_all_fts, remove_manual_tag, search_blocks, set_folder_tag_parent
 from export_md import export_docs_md, html_table_to_markdown
 from server import create_server
 
@@ -37,8 +37,7 @@ def _seed_sample_data_root(root: pathlib.Path) -> pathlib.Path:
         VALUES (1, '1958 SAJM First Meeting', 'NARA', 'NARA/SAJM/1958 SAJM First Meeting', '', 1)
         """
     )
-    attach_auto_tag(conn, 1, "NARA", source="folder", level=1)
-    attach_auto_tag(conn, 1, "SAJM", source="folder", level=2)
+    attach_folder_path(conn, 1, ["NARA", "SAJM"], source="folder")
     conn.execute(
         """
         INSERT INTO pages (id, document_id, page_index, media_rel_path, cache_rel_path, sha256, width, height, rotation, ocr_status, translate_status, model_name)
@@ -82,19 +81,21 @@ class TestR3ViewerAndCLI(unittest.TestCase):
 
     def test_tag_removal_not_overwritten_by_rescan(self) -> None:
         conn = connect(self.db_path)
+        nara_id = conn.execute("SELECT id FROM tags WHERE name='NARA' AND kind='folder'").fetchone()["id"]
         self.assertTrue(remove_manual_tag(conn, 1, "SAJM", kind="folder"))
-        # 模擬再次掃描資料夾：已被人工移除的原資料夾標籤絕不可復活
-        attach_auto_tag(conn, 1, "SAJM", source="folder")
+        # 模擬再次掃描資料夾：已被人工移除的資料夾標籤絕不可復活
+        attach_auto_tag(conn, 1, "SAJM", source="folder", parent_id=nara_id)
         row = conn.execute(
             """
-            SELECT dt.removed, dt.source, t.kind
+            SELECT dt.removed, dt.source, t.kind, t.parent_id
             FROM document_tags dt
             JOIN tags t ON t.id = dt.tag_id
             WHERE dt.document_id = 1 AND t.name = 'SAJM' AND t.kind = 'folder'
             """
         ).fetchone()
         self.assertEqual(row["removed"], 1)
-        # 同名可獨立建立正式歸類標籤，互不衝突
+        self.assertEqual(row["parent_id"], nara_id)
+        # 同名可獨立建立正式標籤，互不衝突
         add_manual_tag(conn, 1, "SAJM", kind="curated")
         cur_row = conn.execute(
             """
@@ -106,18 +107,22 @@ class TestR3ViewerAndCLI(unittest.TestCase):
         ).fetchone()
         self.assertEqual(cur_row["removed"], 0)
         self.assertEqual(cur_row["kind"], "curated")
-        # 復原原資料夾標籤亦獨立運作
-        add_manual_tag(conn, 1, "SAJM", kind="folder")
+        # 復原資料夾標籤亦獨立運作且保留原 parent_id
+        sajm_id = conn.execute("SELECT id FROM tags WHERE name='SAJM' AND kind='folder'").fetchone()["id"]
+        add_manual_tag(conn, 1, "SAJM", kind="folder", tag_id=sajm_id)
         row2 = conn.execute(
             """
             SELECT dt.removed, dt.source
             FROM document_tags dt
-            JOIN tags t ON t.id = dt.tag_id
-            WHERE dt.document_id = 1 AND t.name = 'SAJM' AND t.kind = 'folder'
-            """
+            WHERE dt.document_id = 1 AND dt.tag_id = ?
+            """,
+            (sajm_id,),
         ).fetchone()
         self.assertEqual(row2["removed"], 0)
         self.assertEqual(row2["source"], "manual")
+        # 防循環檢查：不可把上層 NARA 掛到子資料夾 SAJM 底下
+        with self.assertRaises(ValueError):
+            set_folder_tag_parent(conn, nara_id, sajm_id)
         conn.close()
 
     def test_fts5_bilingual_search(self) -> None:
@@ -163,12 +168,18 @@ class TestR3ViewerAndCLI(unittest.TestCase):
         self.assertEqual(hits[0]["doc_code"], "D0001")
 
         run_cli("tag", "add", "D0001", "重點史料")
-        run_cli("tag", "set-level", "D0001", "SAJM", "3")
         docs = run_cli("docs", "--tag", "重點史料", "--tag-kind", "curated")
         self.assertEqual(len(docs), 1)
         self.assertIn("重點史料", docs[0]["curated_tags"])
         sajm_entry = [t for t in docs[0]["folder_tags"] if t["name"] == "SAJM"][0]
-        self.assertEqual(sajm_entry["level"], 3)
+        self.assertEqual(sajm_entry["level"], 2)
+        self.assertEqual(sajm_entry["path"], "NARA / SAJM")
+        # 將 SAJM 升至頂層 L1
+        run_cli("tag", "set-parent", str(sajm_entry["id"]), "root")
+        docs2 = run_cli("docs", "--tag", "重點史料", "--tag-kind", "curated")
+        sajm_after = [t for t in docs2[0]["folder_tags"] if t["name"] == "SAJM"][0]
+        self.assertEqual(sajm_after["level"], 1)
+        self.assertIsNone(sajm_after["parent_id"])
         # 驗證 docs_md frontmatter 同時區分 tags 與 folder_tags
         zh_file = list((self.root / "docs_md" / "zh").glob("D0001-*.md"))[0]
         zh_md = zh_file.read_text(encoding="utf-8")
@@ -243,14 +254,21 @@ class TestR3ViewerAndCLI(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertTrue(t_rm["removed"])
 
-            # 調整資料夾標籤層級（驅動目錄樹）
-            st, lvl_res = req_json("PATCH", "/api/documents/1/tags", {"name": "SAJM", "level": 3})
+            # 調整資料夾標籤父子從屬（將 SAJM 升至頂層 L1，再掛回 NARA 底下變 L2）
+            sajm_tag = [t for t in t_list["folder"] if t["name"] == "SAJM"][0]
+            nara_tag = [t for t in t_list["folder"] if t["name"] == "NARA"][0]
+            self.assertEqual(sajm_tag["parent_id"], nara_tag["id"])
+            self.assertEqual(sajm_tag["level"], 2)
+
+            st, up_res = req_json("PATCH", f"/api/tags/{sajm_tag['id']}", {"parent_id": None})
             self.assertEqual(st, 200)
-            self.assertEqual(lvl_res["tag"]["level"], 3)
-            st, d_res = req_json("GET", "/api/documents/1")
+            self.assertEqual(up_res["tag"]["level"], 1)
+            self.assertIsNone(up_res["tag"]["parent_id"])
+
+            st, back_res = req_json("PATCH", f"/api/tags/{sajm_tag['id']}", {"parent_id": nara_tag["id"]})
             self.assertEqual(st, 200)
-            sajm_t = [t for t in d_res["tags"] if t["kind"] == "folder" and t["name"] == "SAJM"][0]
-            self.assertEqual(sajm_t["level"], 3)
+            self.assertEqual(back_res["tag"]["level"], 2)
+            self.assertEqual(back_res["tag"]["path"], "NARA / SAJM")
         finally:
             httpd.shutdown()
             httpd.server_close()

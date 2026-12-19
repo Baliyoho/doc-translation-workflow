@@ -178,8 +178,62 @@ button.small {
   flex-direction: column;
   gap: 6px;
   margin-top: 8px;
-  max-height: 158px;
+  max-height: 210px;
   overflow-y: auto;
+}
+
+.folder-tag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.folder-tag-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: #c2cad8;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.folder-tag-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.folder-tag-item.active {
+  background: #2563eb;
+  color: #fff;
+}
+
+.folder-tag-item.active .lvl-badge,
+.folder-tag-item.active .folder-tag-cnt {
+  color: #e0f2fe;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.folder-tag-branch {
+  color: #64748b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.folder-tag-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-tag-cnt {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--muted);
 }
 
 .tag-group-title {
@@ -859,6 +913,39 @@ textarea.editor:focus {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   flex-shrink: 0;
+}
+
+.parent-select-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  width: 100%;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.parent-select {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid #363e4f;
+  border-radius: 5px;
+  padding: 3px 6px;
+  font-size: 11px;
+}
+
+.tag-row.stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.tag-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .tag-row-actions {

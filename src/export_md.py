@@ -18,7 +18,7 @@ import sqlite3
 from html.parser import HTMLParser
 from typing import Any
 
-from db import connect
+from db import compute_folder_tag_tree, connect
 
 _SLUG_BAD_RE = re.compile(r"[^\w\u4e00-\u9fff\u3400-\u4dbf-]+", re.UNICODE)
 _MULTI_DASH_RE = re.compile(r"-{2,}")
@@ -229,11 +229,12 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
         ).fetchall()
     ]
 
+    folder_tree = compute_folder_tag_tree(conn)
     curated_map: dict[int, list[str]] = {d["id"]: [] for d in docs}
     folder_map: dict[int, list[str]] = {d["id"]: [] for d in docs}
     for r in conn.execute(
         """
-        SELECT dt.document_id, t.name, t.kind, dt.level
+        SELECT dt.document_id, t.id AS tag_id, t.name, t.kind, dt.level
         FROM document_tags dt
         JOIN tags t ON t.id = dt.tag_id
         WHERE dt.removed = 0
@@ -244,7 +245,8 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
             if r["kind"] == "curated":
                 curated_map[r["document_id"]].append(r["name"])
             else:
-                folder_map[r["document_id"]].append(r["name"])
+                info = folder_tree.get(int(r["tag_id"]))
+                folder_map[r["document_id"]].append(info["path"] if info else r["name"])
 
     target_set = set(doc_ids) if doc_ids is not None else {d["id"] for d in docs}
     written_docs = 0

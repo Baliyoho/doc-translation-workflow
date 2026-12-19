@@ -27,13 +27,14 @@ if str(_SRC_DIR) not in sys.path:
 
 from db import (
     add_manual_tag,
+    compute_folder_tag_tree,
     connect,
     merge_tags,
     rebuild_page_fts,
     remove_manual_tag,
     rename_tag,
     search_blocks,
-    set_folder_tag_level,
+    set_folder_tag_parent,
 )
 from export_md import doc_filename, export_docs_md
 from storage import LocalMediaStorage, MediaStorage, PrefixUrlMediaStorage
@@ -198,44 +199,68 @@ def make_handler(ctx: AppContext):
 
                 if path == "/api/tags":
                     conn = ctx.db()
+                    folder_tree = compute_folder_tag_tree(conn)
                     rows = [
                         dict(r)
                         for r in conn.execute(
                             """
-                            SELECT t.id, t.name, t.kind,
-                                   COUNT(CASE WHEN dt.removed = 0 THEN 1 END) AS doc_count,
-                                   MIN(CASE WHEN dt.removed = 0 AND dt.level > 0 THEN dt.level END) AS min_level
+                            SELECT t.id, t.name, t.kind, t.parent_id,
+                                   COUNT(CASE WHEN dt.removed = 0 THEN 1 END) AS doc_count
                             FROM tags t
                             LEFT JOIN document_tags dt ON dt.tag_id = t.id
                             GROUP BY t.id
                             HAVING doc_count > 0
-                            ORDER BY
-                                CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END,
-                                COALESCE(min_level, 999) ASC,
-                                doc_count DESC,
-                                t.name ASC
                             """
                         ).fetchall()
                     ]
                     conn.close()
-                    self._send_json(
-                        {
-                            "tags": rows,
-                            "curated": [r for r in rows if r["kind"] == "curated"],
-                            "folder": [r for r in rows if r["kind"] == "folder"],
-                        }
+                    for r in rows:
+                        if r["kind"] == "folder" and r["id"] in folder_tree:
+                            info = folder_tree[r["id"]]
+                            r["level"] = info["level"]
+                            r["parent_name"] = info["parent_name"]
+                            r["ancestor_ids"] = info["ancestor_ids"]
+                            r["path_parts"] = info["path_parts"]
+                            r["path"] = info["path"]
+                        else:
+                            r["level"] = 0
+                            r["parent_name"] = None
+                            r["ancestor_ids"] = []
+                            r["path_parts"] = [r["name"]]
+                            r["path"] = r["name"]
+                    curated = sorted(
+                        [r for r in rows if r["kind"] == "curated"],
+                        key=lambda x: (-x["doc_count"], x["name"]),
                     )
+                    folder = sorted(
+                        [r for r in rows if r["kind"] == "folder"],
+                        key=lambda x: (x["path"], x["id"]),
+                    )
+                    self._send_json({"tags": curated + folder, "curated": curated, "folder": folder})
                     return
 
                 if path == "/api/documents":
                     tag = (qs.get("tag", [""])[0] or "").strip()
                     tag_kind = (qs.get("tag_kind", [""])[0] or "").strip()
+                    tag_id_raw = (qs.get("tag_id", [""])[0] or "").strip()
+                    tag_id = int(tag_id_raw) if tag_id_raw.isdigit() else None
                     q = (qs.get("q", [""])[0] or "").strip()
                     collection = (qs.get("collection", [""])[0] or "").strip()
                     conn = ctx.db()
+                    folder_tree = compute_folder_tag_tree(conn)
                     where: list[str] = []
                     params: list[Any] = []
-                    if tag:
+                    if tag_id is not None:
+                        where.append(
+                            """
+                            EXISTS (
+                                SELECT 1 FROM document_tags dt
+                                WHERE dt.document_id = d.id AND dt.removed = 0 AND dt.tag_id = ?
+                            )
+                            """
+                        )
+                        params.append(tag_id)
+                    elif tag:
                         if tag_kind in ("curated", "folder"):
                             where.append(
                                 """
@@ -275,7 +300,7 @@ def make_handler(ctx: AppContext):
                     tag_map: dict[int, list[dict[str, Any]]] = {d["id"]: [] for d in docs}
                     for r in conn.execute(
                         """
-                        SELECT dt.document_id, t.name, t.kind, dt.source, dt.level
+                        SELECT dt.document_id, t.id AS tag_id, t.name, t.kind, t.parent_id, dt.source, dt.level
                         FROM document_tags dt
                         JOIN tags t ON t.id = dt.tag_id
                         WHERE dt.removed = 0
@@ -283,9 +308,35 @@ def make_handler(ctx: AppContext):
                         """
                     ).fetchall():
                         if r["document_id"] in tag_map:
-                            tag_map[r["document_id"]].append(
-                                {"name": r["name"], "kind": r["kind"], "source": r["source"], "level": r["level"]}
-                            )
+                            tid = int(r["tag_id"])
+                            if r["kind"] == "folder" and tid in folder_tree:
+                                info = folder_tree[tid]
+                                entry = {
+                                    "id": tid,
+                                    "name": r["name"],
+                                    "kind": "folder",
+                                    "parent_id": info["parent_id"],
+                                    "parent_name": info["parent_name"],
+                                    "level": info["level"],
+                                    "ancestor_ids": info["ancestor_ids"],
+                                    "path_parts": info["path_parts"],
+                                    "path": info["path"],
+                                    "source": r["source"],
+                                }
+                            else:
+                                entry = {
+                                    "id": tid,
+                                    "name": r["name"],
+                                    "kind": r["kind"],
+                                    "parent_id": None,
+                                    "parent_name": None,
+                                    "level": 0,
+                                    "ancestor_ids": [],
+                                    "path_parts": [r["name"]],
+                                    "path": r["name"],
+                                    "source": r["source"],
+                                }
+                            tag_map[r["document_id"]].append(entry)
                     conn.close()
                     for d in docs:
                         fname = doc_filename(d["id"], d["title"])
@@ -303,6 +354,7 @@ def make_handler(ctx: AppContext):
                 if m_doc:
                     did = int(m_doc.group(1))
                     conn = ctx.db()
+                    folder_tree = compute_folder_tag_tree(conn)
                     row = conn.execute(
                         "SELECT id, title, collection, source_rel_path, group_key, page_count, metadata_json FROM documents WHERE id = ?",
                         (did,),
@@ -316,19 +368,33 @@ def make_handler(ctx: AppContext):
                     doc["doc_code"] = f"D{did:04d}"
                     doc["zh_md"] = f"docs_md/zh/{fname}"
                     doc["en_md"] = f"docs_md/en/{fname}"
-                    doc["tags"] = [
-                        dict(r)
-                        for r in conn.execute(
-                            """
-                            SELECT t.id, t.name, t.kind, dt.source, dt.level, dt.removed, dt.updated_at
-                            FROM document_tags dt
-                            JOIN tags t ON t.id = dt.tag_id
-                            WHERE dt.document_id = ?
-                            ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, dt.removed ASC, dt.level ASC, t.name ASC
-                            """,
-                            (did,),
-                        ).fetchall()
-                    ]
+                    doc_tags = []
+                    for r in conn.execute(
+                        """
+                        SELECT t.id, t.name, t.kind, t.parent_id, dt.source, dt.level, dt.removed, dt.updated_at
+                        FROM document_tags dt
+                        JOIN tags t ON t.id = dt.tag_id
+                        WHERE dt.document_id = ?
+                        ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, dt.removed ASC, dt.level ASC, t.name ASC
+                        """,
+                        (did,),
+                    ).fetchall():
+                        item = dict(r)
+                        if item["kind"] == "folder" and item["id"] in folder_tree:
+                            info = folder_tree[item["id"]]
+                            item["level"] = info["level"]
+                            item["parent_id"] = info["parent_id"]
+                            item["parent_name"] = info["parent_name"]
+                            item["ancestor_ids"] = info["ancestor_ids"]
+                            item["path_parts"] = info["path_parts"]
+                            item["path"] = info["path"]
+                        else:
+                            item["parent_name"] = None
+                            item["ancestor_ids"] = []
+                            item["path_parts"] = [item["name"]]
+                            item["path"] = item["name"]
+                        doc_tags.append(item)
+                    doc["tags"] = doc_tags
                     doc["pages"] = [
                         dict(r)
                         for r in conn.execute(
@@ -410,6 +476,8 @@ def make_handler(ctx: AppContext):
                     q = (qs.get("q", [""])[0] or "").strip()
                     tag = (qs.get("tag", [""])[0] or "").strip() or None
                     tag_kind = (qs.get("tag_kind", [""])[0] or "").strip() or None
+                    tag_id_raw = (qs.get("tag_id", [""])[0] or "").strip()
+                    tag_id = int(tag_id_raw) if tag_id_raw.isdigit() else None
                     lang = (qs.get("lang", ["all"])[0] or "all").strip()
                     if lang not in ("all", "zh", "en"):
                         lang = "all"
@@ -420,7 +488,9 @@ def make_handler(ctx: AppContext):
                     except ValueError:
                         limit = 60
                     conn = ctx.db()
-                    hits = search_blocks(conn, q, tag=tag, tag_kind=tag_kind, doc_id=doc_id, lang=lang, limit=limit)
+                    hits = search_blocks(
+                        conn, q, tag=tag, tag_kind=tag_kind, tag_id=tag_id, doc_id=doc_id, lang=lang, limit=limit
+                    )
                     conn.close()
                     self._send_json({"query": q, "count": len(hits), "hits": hits})
                     return
@@ -441,10 +511,12 @@ def make_handler(ctx: AppContext):
                     did = int(m_add_tag.group(1))
                     name = str(body.get("name", "")).strip()
                     kind = str(body.get("kind", "curated") or "curated").strip()
-                    raw_level = body.get("level")
-                    level = int(raw_level) if (raw_level is not None and str(raw_level).strip() != "") else None
-                    if not name:
-                        self._send_error_json(400, "缺少標籤名稱 name")
+                    raw_pid = body.get("parent_id")
+                    parent_id = int(raw_pid) if (raw_pid is not None and str(raw_pid).strip() != "") else None
+                    raw_tid = body.get("tag_id")
+                    tag_id = int(raw_tid) if (raw_tid is not None and str(raw_tid).strip() != "") else None
+                    if not name and tag_id is None:
+                        self._send_error_json(400, "缺少標籤名稱 name 或 tag_id")
                         return
                     with ctx.write_lock:
                         conn = ctx.db()
@@ -453,7 +525,7 @@ def make_handler(ctx: AppContext):
                             conn.close()
                             self._send_error_json(404, f"找不到文件 {did}")
                             return
-                        res = add_manual_tag(conn, did, name, kind=kind, level=level)
+                        res = add_manual_tag(conn, did, name, kind=kind, parent_id=parent_id, tag_id=tag_id)
                         conn.commit()
                         conn.close()
                         sync_info = ctx.maybe_sync_md(doc_ids=[did])
@@ -464,9 +536,11 @@ def make_handler(ctx: AppContext):
                     old_name = str(body.get("old_name", "")).strip()
                     new_name = str(body.get("new_name", "")).strip()
                     kind = str(body.get("kind", "curated") or "curated").strip()
+                    raw_tid = body.get("tag_id")
+                    tag_id = int(raw_tid) if (raw_tid is not None and str(raw_tid).strip() != "") else None
                     with ctx.write_lock:
                         conn = ctx.db()
-                        res = rename_tag(conn, old_name, new_name, kind=kind)
+                        res = rename_tag(conn, old_name, new_name, kind=kind, tag_id=tag_id)
                         conn.commit()
                         conn.close()
                         sync_info = ctx.maybe_sync_md()
@@ -504,21 +578,20 @@ def make_handler(ctx: AppContext):
 
             try:
                 body = self._read_json_body()
-                m_doc_tag = re.fullmatch(r"/api/documents/(\d+)/tags", path)
-                if m_doc_tag:
-                    did = int(m_doc_tag.group(1))
-                    name = str(body.get("name", "")).strip()
-                    raw_level = body.get("level")
-                    if not name or raw_level is None:
-                        self._send_error_json(400, "缺少欄位 name 或 level")
+                m_tag_patch = re.fullmatch(r"/api/tags/(\d+)", path)
+                if m_tag_patch:
+                    tid = int(m_tag_patch.group(1))
+                    if "parent_id" not in body:
+                        self._send_error_json(400, "缺少欄位 parent_id")
                         return
-                    level = int(raw_level)
+                    raw_pid = body["parent_id"]
+                    new_pid = None if (raw_pid is None or str(raw_pid).strip() in ("", "0", "root", "none")) else int(raw_pid)
                     with ctx.write_lock:
                         conn = ctx.db()
-                        res = set_folder_tag_level(conn, did, name, level)
+                        res = set_folder_tag_parent(conn, tid, new_pid)
                         conn.commit()
                         conn.close()
-                        sync_info = ctx.maybe_sync_md(doc_ids=[did])
+                        sync_info = ctx.maybe_sync_md()
                     self._send_json({"ok": True, "tag": res, "docs_md_sync": sync_info})
                     return
 
@@ -586,16 +659,18 @@ def make_handler(ctx: AppContext):
                     did = int((m_rm_q or m_rm_p).group(1))
                     name = (qs.get("name", [""])[0] if m_rm_q else unquote(m_rm_p.group(2))).strip()
                     kind = (qs.get("kind", [""])[0] or "").strip() or None
-                    if not name:
-                        self._send_error_json(400, "缺少要移除的標籤名稱")
+                    tid_raw = (qs.get("tag_id", [""])[0] or "").strip() if m_rm_q else ""
+                    tag_id = int(tid_raw) if tid_raw.isdigit() else None
+                    if not name and tag_id is None:
+                        self._send_error_json(400, "缺少要移除的標籤名稱或 tag_id")
                         return
                     with ctx.write_lock:
                         conn = ctx.db()
-                        ok = remove_manual_tag(conn, did, name, kind=kind)
+                        ok = remove_manual_tag(conn, did, name, kind=kind, tag_id=tag_id)
                         conn.commit()
                         conn.close()
                         sync_info = ctx.maybe_sync_md(doc_ids=[did]) if ok else None
-                    self._send_json({"ok": True, "removed": ok, "name": name, "kind": kind, "docs_md_sync": sync_info})
+                    self._send_json({"ok": True, "removed": ok, "name": name, "tag_id": tag_id, "kind": kind, "docs_md_sync": sync_info})
                     return
 
                 self._send_error_json(404, f"未知路徑：{path}")
