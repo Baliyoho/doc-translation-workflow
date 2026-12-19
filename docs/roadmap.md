@@ -1,6 +1,6 @@
 # 路線圖 / Roadmap — 文檔翻譯工作流 往哪走
 
-> 最後更新：2026-12-19（建立）
+> 最後更新：2026-12-19（R1b／R1c 實測通過並定案方案 B）
 
 <!-- 檔頭開始 source: src/kit v2026-12-18.2 — 到下方的結束標記為止由範本管理；專案只改標記外，要改內容回範本改再同步 -->
 > **本檔回答**：這個專案往哪走、每個項目做到哪。放什麼、怎麼寫、誰能改，見 [文件指南的 `docs/roadmap.md` 一節](doc-guide.md#docsroadmapmd)。
@@ -13,7 +13,7 @@
 
 | 期 | 要達成什麼 | 什麼條件算做完 | 狀態 |
 |---|---|---|---|
-| 1 | 定案標準化處理流程（流水線設計、成品格式、儲存方式） | 設計決策文件完成並經使用者確認，`.gitignore` 補齊資料目錄規則 | 未達成 |
+| 1 | 定案標準化處理流程（流水線設計、成品格式、儲存方式） | 設計決策文件完成並經使用者確認，`.gitignore` 補齊資料目錄規則 | 通過（2026-12-19） |
 | 2 | 完成 OCR → 中文翻譯流水線與圖形閱讀介面 | 能對樣本英文歷史檔案跑完 OCR、翻譯並於圖形介面開啟閱讀，且通過專案驗證 | 未達成 |
 
 ## 項目
@@ -22,8 +22,8 @@
 |---|---|---|---|---|---|
 | R1 | 討論並定案標準化流程設計（流水線架構、成品格式、儲存方式與 `.gitignore` 補齊） | 通過（2026-12-19，見 [workflow-design.md](workflow-design.md) 與 [history.md](history.md)） | — | P1 | 🤝 |
 | R1a | 在 74 頁 `test_samples/` 執行零費用本機實測（方案 3-2 入庫、SQLite 建庫、macOS Vision 自動轉正與抓框預覽） | 通過（2026-12-19，74 頁 10.4 秒，旋轉 74/74 準確，見 `src/run_pilot_local.py`） | R1 | P1 | 🤖 |
-| R1c | 在 M6 Mac mini 24GB 實測 PaddleOCR-VL（`PP-DocLayout`＋Metal VLM）跑 74 頁 `test_samples/`，比較切框粒度與辨識精準度 | 未達成 | R1a | P1 | 🤝 |
-| R1b | 在 `test_samples/` 執行 Gemini VLM 路線（4-B vs 4-C）與模型等級實測，估算 6,464 頁總費用並拍板全量模型 | 未達成 | R1c | P1 | 🤝 |
-| R2 | 實作英文歷史檔案 OCR 與中文翻譯流水線（含 Batch API、斷點續跑與 `glossary`） | 未達成 | R1b | P2 | 🤖 |
+| R1c | 在 M6 Mac mini 24GB 實測 PaddleOCR-VL（`PP-DocLayout`＋Metal VLM）跑 74 頁 `test_samples/`，比較切框粒度與辨識精準度 | 通過（2026-12-19，PaddleOCR-VL-1.8＋MLX BF16 74/74 頁 5m24s，顯著優於 Vision 但難字與表格遜於 Gemini，改留離線備援，見 `src/run_paddle_vl.py`） | R1a | P1 | 🤝 |
+| R1b | 在 `test_samples/` 執行 Gemini VLM 路線（4-B vs 4-C）與模型等級實測，估算 6,464 頁總費用並拍板全量模型 | 通過（2026-12-19，74 頁 Batch 實測 3 檔 OCR 與 2 檔整份文件翻譯，拍板方案 B：`3.8-flash` OCR＋翻譯，推估全量約 USD 38.55，見 `src/run_gemini_batch_ocr.py`、`src/run_gemini_batch_translate.py`） | R1c | P1 | 🤝 |
+| R2 | 實作英文歷史檔案 OCR 與中文翻譯流水線（含 Batch API、斷點續跑、XY-cut 排序校正與 `glossary`；暫不執行全量） | 未達成 | R1b | P2 | 🤝 |
 | R3 | 實作薄後端與瀏覽器動態疊層輕量殼（點擊切換／並排對照、標籤瀏覽、中英文全文檢索） | 未達成 | R1a | P2 | 🤖 |
 | R4 | 補齊 `tools/verify_state.py` 專案驗證項目 | 未達成 | R2 | P2 | 🤖 |

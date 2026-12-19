@@ -1,6 +1,6 @@
 # 標準化文檔翻譯工作流設計（Workflow Design）
 
-> 最後更新：2026-12-19（初版定案，對應 R1）
+> 最後更新：2026-12-19（R1b／R1c 實測拍板方案 B）
 
 本檔記載本專案現行定案的系統設計規格（現況）；各決策的裁定經過與被否決選項見 [docs/history.md](history.md)，專案名詞對照見 [docs/glossary.md](glossary.md)。
 
@@ -39,18 +39,18 @@
   - 若同一個末層資料夾內出現 2 組以上明確的日期前綴（如 `0120-1.jpg`、`19610522-1.jpg`），自動依前綴拆成多份獨立 `Document` 並繼承父層 `tags`；同資料夾內混雜無日期前綴的檔案歸入「未分組（unprefixed）」。此分組規則設計為可開關選項，以利套用至不同資料集。
 - **排序與異常標記**：統一忽略副檔名大小寫（`.jpg`／`.JPG`），採自然排序（Natural Sort）；偵測到 ` (2)` 等疑似重複檔名時於 `pages.duplicate_flag` 標記提醒，不自動刪檔。
 
-## 4. 三階段流水線與實測策略（待 74 頁實測拍板模型）
+## 4. 三階段流水線（已定案：方案 B）
 
-基於 `source/` 抽樣評估，將每頁處理拆分為職責分離的三階段：
+基於 74 頁 `test_samples/` 五引擎 OCR 與兩方案整份文件翻譯實測，拍板採用 **方案 B**（各階段職責分離，原始回應皆不可變落地至 `raw_runs/`）：
 
-1. **階段一：前處理與抓位置（Orientation & Layout / BBox）**
-   - 解決約 32% 橫拍／90° 旋轉頁與雙頁四欄版面問題，輸出轉正角度、`cache/` 輕量 WebP 閱讀圖與精準文字區塊座標。
-   - 實測比較：本機 macOS Vision（免費、像素級座標，路線 **4-C**）vs Gemini VLM 直接輸出 `box_2d`（路線 **4-B**）。
-2. **階段二：英文文字辨識（OCR）**
-   - 多數為清晰英文打字機字體，門檻較低；預計以本機初辨或低價檔位模型為主，僅對藍紙油印暈墨、印章壓字等低信心頁面自動升級高階 VLM。
-3. **階段三：歷史語境中文翻譯（Translation）**
-   - 吃重 1950–1960 年代冷戰台美史威妥瑪拼音人名、報刊與機構縮寫知識，將主要預算集中於**純文字輸入（不含圖片 token）＋ 中高階 Gemini 模型 ＋ `glossary` 專有名詞表 ＋ Batch API 5 折**。
-- **API 接通首選**：Google AI Studio（`google-genai` SDK，`GEMINI_API_KEY` 置於本機 `.env`），相容個人 Google AI Pro／Ultra 每月贈送 API 額度與 Batch 5 折。
+1. **階段一：本機前處理與自動轉正（macOS Vision）**
+   - 以 `src/vision_ocr.swift` 執行四方向自動轉正（74/74 頁準確、平均 0.14 秒／頁、零費用），產出已轉正的 `cache/` 輕量 WebP 閱讀圖（長邊 ~1800px，壓縮率 ~86%，`source/` 嚴格唯讀不動）。
+2. **階段二：版面抓框與英文 OCR（`gemini-3.8-flash`，Batch API 5 折）**
+   - 直接以轉正 WebP 送入 `gemini-3.8-flash`（`MEDIA_RESOLUTION_HIGH`、`thinkingLevel=LOW`、嚴格 JSON Schema 輸出 `box_2d` 0–1000 座標、語意 `block_type` 與英文原文，表格維持緊湊 HTML `<table>`）。
+   - 入庫後處理須加入多欄閱讀順序校正（XY-cut），補齊極密集四欄印刷頁偶發的跨欄跳序；**本機 PaddleOCR-VL-1.8（`PP-DocLayoutV4` ＋ Apple MLX BF16，`src/run_paddle_vl.py`）保留作為零費用離線備援**。
+3. **階段三：歷史語境繁體中文翻譯（`gemini-3.8-flash`，Batch API 5 折）**
+   - 採**純文字、整份邏輯文件跨頁上下文**送批（不含圖片 token），搭配 `src/glossary_seed.json`（及資料庫 `glossary` 表）注入冷戰台美史專有名詞，維持台灣繁體中文公文／史料語氣與 HTML 表格結構保真，依 `(page_id, block_id)` 精準回填每區塊 `text_zh`。
+- **API 接通與實測費用基線**：使用 Google AI Studio（`google-genai` SDK，`GEMINI_API_KEY` 置於本機 `.env`，走 Paid Tier 1 ＋ Batch API 5 折）。依 74 頁實測推估全量 6,464 頁（2026-12-31 前半價促銷期）：OCR 約 USD 21.2 ＋ 純文字翻譯約 USD 17.35 ＝ **合計約 USD 38.55**（2027-01-01 起恢復原價合計約 USD 77）。
 
 ## 5. 標準資料包與儲存佈局（Archive Bundle / `DATA_ROOT`）
 
