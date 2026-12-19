@@ -11,7 +11,7 @@
 
 - Repo：public `Baliyoho/doc-translation-workflow`；預設分支：`main`。
 - **工作分支**：無。
-- **工作中**：無（已交棒）
+- **工作中**：`Mac` ／ `Antigravity App` ／ `㊣　12.19.12｜建置測試樣本｜工作中｜交棒1次`，2026-12-19 12:54 (+08) 開工
 - 本機能力：macOS 27.2.1（arm64）、Python 3.15.2、`gh` 已登入 `Baliyoho`；尚未配置專案 `.env`（目前尚無程式碼與外部 API 需求）。
 
 ## 目前進度
