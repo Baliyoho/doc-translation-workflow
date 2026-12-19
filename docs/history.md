@@ -1,6 +1,6 @@
 # 歷史紀錄 / History — 什麼時候、誰、決定了什麼
 
-> 最後更新：2026-12-19（補記 R1b／R1c 三階段模型選型定案）
+> 最後更新：2026-12-19（補記 Agent 友善 `docs_md/` 衍生層與可調整標籤規格）
 
 <!-- 檔頭開始 source: src/kit v2026-12-18.2 — 到下方的結束標記為止由範本管理；專案只改標記外，要改內容回範本改再同步 -->
 > **本檔回答**：什麼時候、誰、決定了什麼，取代了什麼；哪些前提變了。放什麼、怎麼寫、誰能改，見 [文件指南的 `docs/history.md` 一節](doc-guide.md#docshistorymd)。
@@ -16,6 +16,7 @@
 - **2026-12-19 儲存與部署先採方案 5-C（本機標準化 `DATA_ROOT` 資料包）**：定義自包含相對路徑資料包（`media/` 唯讀原圖、`cache/` 轉正輕量 WebP、`raw_runs/`、`db/archive.sqlite`），先在本機跑通，後續無痛搬遷至自有 NAS Docker（5-A）並預留雲端物件儲存（5-B）介面。誰裁定：使用者（「先5-C」）。狀態：生效。
 - **2026-12-19 定案決策沿用骨架標準結構**：決策紀錄統一寫入 `docs/history.md`，現行標準化工作流規格獨立置於 `docs/workflow-design.md`（不另建 `docs/decisions.md`）。誰裁定：使用者（「1」）。狀態：生效。
 - **2026-12-19 三階段流水線模型選型定案採方案 B（macOS Vision 轉正 ＋ `gemini-3.8-flash` Batch 抓框與英文 OCR ＋ `gemini-3.8-flash` Batch 整份文件上下文繁中翻譯）**：經 74 頁 `test_samples/` 實測橫評五套引擎（macOS Vision、本機 PaddleOCR-VL-1.8 MLX BF16、`gemini-3.8-flash`、`gemini-helium`、`gemini-4-neon`）及兩套整份文件上下文翻譯方案（方案 B `3.8-flash` vs 方案 C `helium`），拍板保留 macOS Vision 負責 0.14 秒／頁自動轉正，抓框與英文 OCR 採 `gemini-3.8-flash` Batch API 5 折（74/74 頁零漏字、辨識總字元最高、與 `helium` 詞級一致率中位 98.84%，僅少數四欄頁於入庫前做欄位閱讀順序校正；2026-12-31 前半價促銷推估全量 6,464 頁約 USD 21.2），繁體中文翻譯採 `gemini-3.8-flash` Batch API 5 折純文字整份文件跨頁上下文搭配 `src/glossary_seed.json`（74 頁 15/15 份文件 100% 覆蓋 1,090/1,090 塊、0 簡體字、21/21 張 HTML 表格保真，推估 6,464 頁純翻譯約 USD 17.35、全套合計約 USD 38.55，2027-01-01 起恢復原價約 USD 77）。否決 macOS Vision 任 OCR 主引擎（碎框與錯字嚴重）、PaddleOCR-VL-1.8 任主引擎（極淡油印、鉛筆草寫、兩欄對話誤判巨型表格與解密章字號皆遜於 Gemini，改留作本機離線備援）、`gemini-4-neon`（費用高且於第 2 頁提早截斷漏字）、以及方案 C `gemini-helium`（用詞略微細緻但全量多約 USD 16，使用者評估方案 B 已足夠）。本次僅定案落盤，暫不執行全量 6,464 頁處理。誰裁定：使用者（「b方案就可以。這部分可以定案，但是先別執行。」）。狀態：生效。
+- **2026-12-19 增設 Agent 友善純文字衍生層（`docs_md/`）並強化標籤可調整性**：維持 `db/archive.sqlite` 為唯一權威寫入源，另於 `DATA_ROOT/` 新增由 SQLite 零成本自動衍生的唯讀 `docs_md/`（含 `INDEX.md`、`glossary.md` 與中英同檔名分檔 `en/`、`zh/`，每份文件附 YAML Frontmatter、頁碼錨點與 Markdown 表格，且檔名固定 `D0001-<slug>.md` 不綁定標籤，搭配輕量查詢 CLI）。同時確認文件標籤分類日後仍可能調整，`document_tags` 須區分來源（`folder`／`rule`／`manual`）與保留人工調整防覆蓋機制，標籤與 OCR／翻譯完全解耦，改標後可零 API 成本秒速重建 `docs_md/`。誰裁定：使用者（「好，這部分照你的建議。另外，每個文件的tag要怎麼分，在之後可能還會有調整，務必要保留可調整的空間」）。狀態：生效。
 
 ## 前提變更
 
