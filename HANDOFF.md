@@ -11,7 +11,7 @@
 
 - Repo：public `Baliyoho/doc-translation-workflow`；預設分支：`main`。
 - **工作分支**：無。
-- **工作中**：無（已交棒）
+- **工作中**：`Mac` ／ `Antigravity App` ／ `㊣　12.19.13｜試測PaddleVL｜工作中｜交棒0次`，2026-12-19 13:34 (+08) 開工
 - 本機能力：M6 Mac mini 24GB RAM、macOS 27.2.1（arm64）、Python 3.15.2（含 Pillow）、Swift 6.4.2、`gh` 已登入 `Baliyoho`；尚未配置 `.env`（尚未放入 `GEMINI_API_KEY`）。
 
 ## 目前進度
