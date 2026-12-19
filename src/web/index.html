@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>文檔翻譯工作流 — 動態疊層閱讀器</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <aside id="sidebar" class="sidebar">
+    <div class="sidebar-head">
+      <div class="brand-row">
+        <div class="brand">史料雙語閱讀器</div>
+        <span id="statsPill" class="stats-pill">載入中…</span>
+      </div>
+      <div class="search-box">
+        <input id="searchInput" type="search" placeholder="中英文全文檢索（尹仲容 / 美援 / CUSA / Sugar）…" autocomplete="off" />
+        <div class="search-opts">
+          <label><input type="radio" name="searchLang" value="all" checked /> 全部</label>
+          <label><input type="radio" name="searchLang" value="zh" /> 中文</label>
+          <label><input type="radio" name="searchLang" value="en" /> 英文</label>
+          <span id="searchMeta" class="search-meta"></span>
+        </div>
+      </div>
+      <div class="nav-mode-tabs">
+        <button id="navTagsBtn" class="nav-tab active" type="button">標籤瀏覽</button>
+        <button id="navTreeBtn" class="nav-tab" type="button">目錄樹</button>
+      </div>
+      <div id="tagCloud" class="tag-cloud"></div>
+    </div>
+    <div id="sidebarList" class="sidebar-list"></div>
+  </aside>
+
+  <main class="workspace">
+    <header class="toolbar">
+      <div class="toolbar-group">
+        <button id="prevPageBtn" type="button" title="上一頁 (←)">← 上一頁</button>
+        <select id="pageSelect" class="page-select" aria-label="切換頁碼"></select>
+        <button id="nextPageBtn" type="button" title="下一頁 (→)">下一頁 →</button>
+        <span id="docHeaderMeta" class="doc-header-meta"></span>
+      </div>
+      <div class="toolbar-group">
+        <button id="viewModeBtn" type="button" title="切換單頁／左右對照 (V)">視圖：單頁切換</button>
+        <button id="overlayModeBtn" class="primary" type="button" title="切換中文疊層／透明框線／原圖 (空白鍵)">疊層：中文覆蓋</button>
+        <div class="zoom-controls">
+          <button id="zoomFitBtn" type="button" title="適合視窗高度">適高</button>
+          <button id="zoomOutBtn" type="button" title="縮小">−</button>
+          <span id="zoomLabel" class="zoom-label">適高</span>
+          <button id="zoomInBtn" type="button" title="放大">+</button>
+        </div>
+        <button id="toggleInspectorBtn" type="button" title="展開或收合右側面板">檢視器</button>
+      </div>
+    </header>
+
+    <div id="stage" class="stage mode-single"></div>
+  </main>
+
+  <aside id="inspector" class="inspector">
+    <div class="insp-tabs">
+      <button class="insp-tab active" data-tab="block" type="button">逐塊與修訂</button>
+      <button class="insp-tab" data-tab="full" type="button">整頁純文</button>
+      <button class="insp-tab" data-tab="meta" type="button">標籤與文件</button>
+    </div>
+    <div id="inspBody" class="insp-body"></div>
+  </aside>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

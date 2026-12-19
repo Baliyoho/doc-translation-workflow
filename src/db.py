@@ -2,9 +2,11 @@
 """SQLite + FTS5 資料庫模組（對應 docs/workflow-design.md）。"""
 from __future__ import annotations
 
+import html
 import pathlib
 import re
 import sqlite3
+from typing import Any
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -31,6 +33,9 @@ CREATE TABLE IF NOT EXISTS tags (
 CREATE TABLE IF NOT EXISTS document_tags (
     document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     tag_id      INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    source      TEXT NOT NULL DEFAULT 'folder',
+    removed     INTEGER NOT NULL DEFAULT 0,
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (document_id, tag_id)
 );
 
@@ -105,15 +110,30 @@ CREATE TABLE IF NOT EXISTS runs (
 """
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_WORD_SPLIT_RE = re.compile(r"[^\w\u4e00-\u9fff\u3400-\u4dbf]+", re.UNICODE)
+
+
+def strip_html_text(text: str | None) -> str:
+    """移除表格 HTML 標籤，保留可讀文字以供 FTS5 索引與摘要顯示。"""
+    if not text:
+        return ""
+    if "<" not in text:
+        return text
+    s = re.sub(r"</tr>", "\n", text, flags=re.IGNORECASE)
+    s = re.sub(r"</t[dh]>", " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"<br\s*/?>", "\n", s, flags=re.IGNORECASE)
+    s = _HTML_TAG_RE.sub("", s)
+    return html.unescape(s).strip()
 
 
 def cjk_bigram_tokenize(text: str) -> str:
     """將中文轉為空白分隔的單字＋二字元（bigram），同時保留英文單詞，供 FTS5 精準檢索。"""
-    if not text:
+    plain = strip_html_text(text)
+    if not plain:
         return ""
     tokens: list[str] = []
-    # 保留非 CJK 片段（英文／數字）
-    for part in re.split(r"([\u4e00-\u9fff\u3400-\u4dbf]+)", text):
+    for part in re.split(r"([\u4e00-\u9fff\u3400-\u4dbf]+)", plain):
         if not part:
             continue
         if _CJK_RE.match(part[0]):
@@ -122,7 +142,6 @@ def cjk_bigram_tokenize(text: str) -> str:
             else:
                 for i in range(len(part) - 1):
                     tokens.append(part[i : i + 2])
-                # 同時保留整段連續詞以利精準片語比對
                 if len(part) <= 8:
                     tokens.append(part)
         else:
@@ -132,12 +151,158 @@ def cjk_bigram_tokenize(text: str) -> str:
     return " ".join(tokens)
 
 
+def migrate_schema(conn: sqlite3.Connection) -> None:
+    """冪等升級既有資料庫結構（補齊 document_tags 來源與人工移除防覆蓋欄位）。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(document_tags)").fetchall()}
+    changed = False
+    if "source" not in cols:
+        conn.execute("ALTER TABLE document_tags ADD COLUMN source TEXT NOT NULL DEFAULT 'folder'")
+        changed = True
+    if "removed" not in cols:
+        conn.execute("ALTER TABLE document_tags ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
+        changed = True
+    if "updated_at" not in cols:
+        conn.execute("ALTER TABLE document_tags ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+        conn.execute("UPDATE document_tags SET updated_at = datetime('now') WHERE updated_at = ''")
+        changed = True
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_tags_active ON document_tags(document_id, removed)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_tags_tag ON document_tags(tag_id, removed)")
+    if changed:
+        conn.commit()
+
+
 def connect(db_path: pathlib.Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA_SQL)
+    migrate_schema(conn)
     return conn
+
+
+def ensure_tag(conn: sqlite3.Connection, name: str) -> int:
+    clean = name.strip()
+    if not clean:
+        raise ValueError("標籤名稱不可為空")
+    conn.execute("INSERT OR IGNORE INTO tags(name) VALUES (?)", (clean,))
+    return conn.execute("SELECT id FROM tags WHERE name = ?", (clean,)).fetchone()["id"]
+
+
+def attach_auto_tag(conn: sqlite3.Connection, document_id: int, tag_name: str, *, source: str = "folder") -> None:
+    """寫入自動標籤（folder／rule）；若該文件曾人工移除此標籤則不覆蓋還原。"""
+    tid = ensure_tag(conn, tag_name)
+    row = conn.execute(
+        "SELECT source, removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
+        (document_id, tid),
+    ).fetchone()
+    if row is None:
+        conn.execute(
+            "INSERT INTO document_tags (document_id, tag_id, source, removed, updated_at) VALUES (?, ?, ?, 0, datetime('now'))",
+            (document_id, tid, source),
+        )
+    elif row["removed"] == 0 and row["source"] != "manual" and row["source"] != source:
+        conn.execute(
+            "UPDATE document_tags SET source = ?, updated_at = datetime('now') WHERE document_id = ? AND tag_id = ?",
+            (source, document_id, tid),
+        )
+
+
+def add_manual_tag(conn: sqlite3.Connection, document_id: int, tag_name: str) -> dict[str, Any]:
+    """人工新增或恢復文件標籤（source='manual', removed=0）。"""
+    tid = ensure_tag(conn, tag_name)
+    conn.execute(
+        """
+        INSERT INTO document_tags (document_id, tag_id, source, removed, updated_at)
+        VALUES (?, ?, 'manual', 0, datetime('now'))
+        ON CONFLICT(document_id, tag_id) DO UPDATE SET
+            source = 'manual',
+            removed = 0,
+            updated_at = datetime('now')
+        """,
+        (document_id, tid),
+    )
+    return {"tag_id": tid, "name": tag_name.strip(), "source": "manual"}
+
+
+def remove_manual_tag(conn: sqlite3.Connection, document_id: int, tag_name: str) -> bool:
+    """人工移除文件標籤：若原本存在則標記 removed=1（防重掃還原）。"""
+    row = conn.execute("SELECT id FROM tags WHERE name = ?", (tag_name.strip(),)).fetchone()
+    if row is None:
+        return False
+    tid = row["id"]
+    existing = conn.execute(
+        "SELECT source, removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
+        (document_id, tid),
+    ).fetchone()
+    if existing is None or existing["removed"] == 1:
+        return False
+    conn.execute(
+        """
+        UPDATE document_tags
+        SET removed = 1, source = 'manual', updated_at = datetime('now')
+        WHERE document_id = ? AND tag_id = ?
+        """,
+        (document_id, tid),
+    )
+    return True
+
+
+def rename_tag(conn: sqlite3.Connection, old_name: str, new_name: str) -> dict[str, Any]:
+    """全域改名標籤；若目標名稱已存在則自動合併。"""
+    old_clean = old_name.strip()
+    new_clean = new_name.strip()
+    if not old_clean or not new_clean:
+        raise ValueError("原標籤與新標籤名稱不可為空")
+    if old_clean == new_clean:
+        return {"action": "noop", "name": new_clean}
+    old_row = conn.execute("SELECT id FROM tags WHERE name = ?", (old_clean,)).fetchone()
+    if old_row is None:
+        raise ValueError(f"找不到標籤：{old_clean}")
+    new_row = conn.execute("SELECT id FROM tags WHERE name = ?", (new_clean,)).fetchone()
+    if new_row is not None:
+        return merge_tags(conn, old_clean, new_clean)
+    conn.execute("UPDATE tags SET name = ? WHERE id = ?", (new_clean, old_row["id"]))
+    return {"action": "renamed", "old_name": old_clean, "new_name": new_clean}
+
+
+def merge_tags(conn: sqlite3.Connection, src_name: str, dst_name: str) -> dict[str, Any]:
+    """將 src_name 標籤合併至 dst_name（保留人工移除與啟用優先序），再刪除 src_name。"""
+    src_clean = src_name.strip()
+    dst_clean = dst_name.strip()
+    if not src_clean or not dst_clean or src_clean == dst_clean:
+        raise ValueError("來源與目標標籤必須為兩個不同的非空名稱")
+    src_row = conn.execute("SELECT id FROM tags WHERE name = ?", (src_clean,)).fetchone()
+    if src_row is None:
+        raise ValueError(f"找不到來源標籤：{src_clean}")
+    dst_id = ensure_tag(conn, dst_clean)
+    src_id = src_row["id"]
+
+    rows = conn.execute(
+        "SELECT document_id, source, removed FROM document_tags WHERE tag_id = ?",
+        (src_id,),
+    ).fetchall()
+    moved = 0
+    for r in rows:
+        existing = conn.execute(
+            "SELECT source, removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
+            (r["document_id"], dst_id),
+        ).fetchone()
+        if existing is None:
+            conn.execute(
+                "INSERT INTO document_tags (document_id, tag_id, source, removed, updated_at) VALUES (?, ?, ?, ?, datetime('now'))",
+                (r["document_id"], dst_id, r["source"], r["removed"]),
+            )
+            moved += 1
+        elif existing["removed"] == 1 and r["removed"] == 0:
+            conn.execute(
+                "UPDATE document_tags SET removed = 0, source = 'manual', updated_at = datetime('now') WHERE document_id = ? AND tag_id = ?",
+                (r["document_id"], dst_id),
+            )
+            moved += 1
+
+    conn.execute("DELETE FROM tags WHERE id = ?", (src_id,))
+    return {"action": "merged", "src_name": src_clean, "dst_name": dst_clean, "affected_docs": moved}
 
 
 def rebuild_page_fts(conn: sqlite3.Connection, page_id: int) -> None:
@@ -146,7 +311,7 @@ def rebuild_page_fts(conn: sqlite3.Connection, page_id: int) -> None:
     rows = conn.execute(
         """
         SELECT b.id, b.page_id, p.document_id, b.text_en,
-               COALESCE(b.text_zh_edited, b.text_zh) AS zh_eff
+               COALESCE(NULLIF(b.text_zh_edited, ''), b.text_zh) AS zh_eff
         FROM blocks b
         JOIN pages p ON p.id = b.page_id
         WHERE b.page_id = ?
@@ -158,5 +323,225 @@ def rebuild_page_fts(conn: sqlite3.Connection, page_id: int) -> None:
         INSERT INTO blocks_fts (block_id, page_id, document_id, text_en, text_zh_tokens)
         VALUES (?, ?, ?, ?, ?)
         """,
-        [(r["id"], r["page_id"], r["document_id"], r["text_en"], cjk_bigram_tokenize(r["zh_eff"])) for r in rows],
+        [
+            (
+                r["id"],
+                r["page_id"],
+                r["document_id"],
+                strip_html_text(r["text_en"]),
+                cjk_bigram_tokenize(r["zh_eff"]),
+            )
+            for r in rows
+        ],
     )
+
+
+def rebuild_all_fts(conn: sqlite3.Connection) -> int:
+    """全量重建 blocks_fts 全文檢索表，回傳索引區塊數。"""
+    conn.execute("DELETE FROM blocks_fts")
+    rows = conn.execute(
+        """
+        SELECT b.id, b.page_id, p.document_id, b.text_en,
+               COALESCE(NULLIF(b.text_zh_edited, ''), b.text_zh) AS zh_eff
+        FROM blocks b
+        JOIN pages p ON p.id = b.page_id
+        """
+    ).fetchall()
+    conn.executemany(
+        """
+        INSERT INTO blocks_fts (block_id, page_id, document_id, text_en, text_zh_tokens)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                r["id"],
+                r["page_id"],
+                r["document_id"],
+                strip_html_text(r["text_en"]),
+                cjk_bigram_tokenize(r["zh_eff"]),
+            )
+            for r in rows
+        ],
+    )
+    return len(rows)
+
+
+def _fts_quote(token: str) -> str:
+    return '"' + token.replace('"', '""') + '"'
+
+
+def build_fts_query(raw_query: str, lang: str = "all") -> str:
+    """將使用者自然查詢詞轉成安全的 FTS5 MATCH 查詢（支援中英混合與 2+ 字 CJK）。"""
+    q = raw_query.strip()
+    if not q:
+        return ""
+
+    parts = [p for p in _WORD_SPLIT_RE.split(q) if p]
+    if not parts:
+        return ""
+
+    clauses: list[str] = []
+    for part in parts:
+        has_cjk = bool(_CJK_RE.search(part))
+        if has_cjk:
+            # 拆出 CJK bigrams（AND 組合以確保包含完整片語）
+            cjk_tokens: list[str] = []
+            for seg in re.split(r"([\u4e00-\u9fff\u3400-\u4dbf]+)", part):
+                if not seg:
+                    continue
+                if _CJK_RE.match(seg[0]):
+                    if len(seg) == 1:
+                        cjk_tokens.append(_fts_quote(seg))
+                    else:
+                        for i in range(len(seg) - 1):
+                            cjk_tokens.append(_fts_quote(seg[i : i + 2]))
+                else:
+                    cjk_tokens.append(_fts_quote(seg))
+            if not cjk_tokens:
+                continue
+            expr = " AND ".join(cjk_tokens)
+            clauses.append(f"text_zh_tokens:({expr})")
+        else:
+            tok = _fts_quote(part)
+            if lang == "en":
+                clauses.append(f"text_en:{tok}*")
+            elif lang == "zh":
+                clauses.append(f"text_zh_tokens:{tok}*")
+            else:
+                clauses.append(f"(text_en:{tok}* OR text_zh_tokens:{tok}*)")
+
+    return " AND ".join(clauses)
+
+
+def search_blocks(
+    conn: sqlite3.Connection,
+    query: str,
+    *,
+    tag: str | None = None,
+    doc_id: int | None = None,
+    lang: str = "all",
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """使用 SQLite FTS5 執行中英文全文檢索；必要時補做 LIKE 精準比對過濾長中文片語。"""
+    q = query.strip()
+    if not q:
+        return []
+
+    fts_expr = build_fts_query(q, lang=lang)
+    where_extra: list[str] = []
+    params: list[Any] = []
+
+    if doc_id is not None:
+        where_extra.append("p.document_id = ?")
+        params.append(doc_id)
+    if tag:
+        where_extra.append(
+            """
+            EXISTS (
+                SELECT 1 FROM document_tags dt
+                JOIN tags t ON t.id = dt.tag_id
+                WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ?
+            )
+            """
+        )
+        params.append(tag)
+
+    rows: list[sqlite3.Row] = []
+    if fts_expr:
+        sql = f"""
+            SELECT
+                b.id AS block_id,
+                b.page_id,
+                p.document_id,
+                d.title AS doc_title,
+                d.source_rel_path,
+                p.page_index,
+                p.media_rel_path,
+                b.reading_order,
+                b.block_type,
+                b.ymin, b.xmin, b.ymax, b.xmax,
+                b.text_en,
+                b.text_zh,
+                b.text_zh_edited,
+                COALESCE(NULLIF(b.text_zh_edited, ''), b.text_zh) AS effective_zh,
+                bm25(blocks_fts) AS rank
+            FROM blocks_fts
+            JOIN blocks b ON b.id = blocks_fts.block_id
+            JOIN pages p ON p.id = b.page_id
+            JOIN documents d ON d.id = p.document_id
+            WHERE blocks_fts MATCH ?
+            {("AND " + " AND ".join(where_extra)) if where_extra else ""}
+            ORDER BY rank ASC, p.document_id ASC, p.page_index ASC, b.reading_order ASC
+            LIMIT ?
+        """
+        try:
+            rows = conn.execute(sql, [fts_expr, *params, max(limit * 3, 100)]).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+
+    # 若 FTS5 無命中（例如特殊符號或單一中文字串），退回 LIKE 精準子字串掃描
+    if not rows:
+        like_pat = f"%{q}%"
+        like_cond = (
+            "(b.text_en LIKE ?)"
+            if lang == "en"
+            else "(COALESCE(NULLIF(b.text_zh_edited, ''), b.text_zh) LIKE ?)"
+            if lang == "zh"
+            else "(b.text_en LIKE ? OR COALESCE(NULLIF(b.text_zh_edited, ''), b.text_zh) LIKE ?)"
+        )
+        like_params = [like_pat] if lang in ("en", "zh") else [like_pat, like_pat]
+        sql = f"""
+            SELECT
+                b.id AS block_id,
+                b.page_id,
+                p.document_id,
+                d.title AS doc_title,
+                d.source_rel_path,
+                p.page_index,
+                p.media_rel_path,
+                b.reading_order,
+                b.block_type,
+                b.ymin, b.xmin, b.ymax, b.xmax,
+                b.text_en,
+                b.text_zh,
+                b.text_zh_edited,
+                COALESCE(NULLIF(b.text_zh_edited, ''), b.text_zh) AS effective_zh,
+                0.0 AS rank
+            FROM blocks b
+            JOIN pages p ON p.id = b.page_id
+            JOIN documents d ON d.id = p.document_id
+            WHERE {like_cond}
+            {("AND " + " AND ".join(where_extra)) if where_extra else ""}
+            ORDER BY p.document_id ASC, p.page_index ASC, b.reading_order ASC
+            LIMIT ?
+        """
+        rows = conn.execute(sql, [*like_params, *params, limit]).fetchall()
+
+    # 對純中文長詞（>=3 字）優先排列完整子字串命中，避免 bigram 跨詞假命中排到前面
+    q_lower = q.lower()
+    exact_hits: list[dict[str, Any]] = []
+    fuzzy_hits: list[dict[str, Any]] = []
+    for r in rows:
+        en_plain = strip_html_text(r["text_en"])
+        zh_plain = strip_html_text(r["effective_zh"])
+        item = {
+            "block_id": r["block_id"],
+            "page_id": r["page_id"],
+            "document_id": r["document_id"],
+            "doc_title": r["doc_title"],
+            "source_rel_path": r["source_rel_path"],
+            "page_index": r["page_index"],
+            "media_rel_path": r["media_rel_path"],
+            "reading_order": r["reading_order"],
+            "block_type": r["block_type"],
+            "bbox": [r["ymin"], r["xmin"], r["ymax"], r["xmax"]],
+            "text_en": en_plain,
+            "text_zh": zh_plain,
+            "is_edited": bool(r["text_zh_edited"]),
+        }
+        if q_lower in zh_plain.lower() or q_lower in en_plain.lower():
+            exact_hits.append(item)
+        else:
+            fuzzy_hits.append(item)
+
+    return (exact_hits + fuzzy_hits)[:limit]

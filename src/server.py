@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""極輕量薄後端 Web 服務（Python 標準庫，零外部相依）。
+
+提供：
+- REST API（查 SQLite + FTS5、人工修訂區塊譯文、彈性標籤增刪改併、重建 docs_md）
+- MediaStorage 圖片串流（/cache/* 與 /media/*）
+- 瀏覽器動態疊層輕量殼前端（src/web/）
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import os
+import pathlib
+import re
+import sys
+import threading
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
+
+_SRC_DIR = pathlib.Path(__file__).resolve().parent
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
+from db import (
+    add_manual_tag,
+    connect,
+    merge_tags,
+    rebuild_page_fts,
+    remove_manual_tag,
+    rename_tag,
+    search_blocks,
+)
+from export_md import doc_filename, export_docs_md
+from storage import LocalMediaStorage, MediaStorage, PrefixUrlMediaStorage
+
+REPO_ROOT = _SRC_DIR.parent
+WEB_DIR = _SRC_DIR / "web"
+
+
+class AppContext:
+    def __init__(
+        self,
+        data_root: pathlib.Path,
+        media_root: pathlib.Path | None = None,
+        storage: MediaStorage | None = None,
+    ) -> None:
+        self.data_root = data_root.resolve()
+        self.db_path = self.data_root / "db" / "archive.sqlite"
+        self.docs_md_dir = self.data_root / "docs_md"
+        self.write_lock = threading.Lock()
+        if storage is not None:
+            self.storage = storage
+        else:
+            cache_url = os.environ.get("CACHE_BASE_URL", "").strip()
+            media_url = os.environ.get("MEDIA_BASE_URL", "").strip()
+            if cache_url and media_url:
+                self.storage = PrefixUrlMediaStorage(cache_url, media_url)
+            else:
+                self.storage = LocalMediaStorage(self.data_root, media_root=media_root)
+
+    def db(self):
+        conn = connect(self.db_path)
+        conn.execute("PRAGMA busy_timeout = 5000")
+        return conn
+
+    def maybe_sync_md(self, doc_ids: list[int] | None = None) -> dict[str, int] | None:
+        if not self.docs_md_dir.exists():
+            return None
+        return export_docs_md(self.db_path, self.docs_md_dir, doc_ids=doc_ids)
+
+
+def make_handler(ctx: AppContext):
+    class ArchiveHandler(BaseHTTPRequestHandler):
+        server_version = "DocTranslationThinServer/1.0"
+
+        def log_message(self, format: str, *args: Any) -> None:
+            # 保持精簡日誌輸出
+            sys.stderr.write(f"[server] {self.address_string()} - {format % args}\n")
+
+        def _send_json(self, payload: Any, status: int = 200) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_error_json(self, status: int, message: str) -> None:
+            self._send_json({"error": message}, status=status)
+
+        def _read_json_body(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0:
+                return {}
+            if length > 2 * 1024 * 1024:
+                raise ValueError("請求內容過大")
+            raw = self.rfile.read(length)
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("JSON 請求主體必須為物件")
+            return data
+
+        def _serve_file(self, path: pathlib.Path, content_type: str | None = None, cache_sec: int = 0) -> None:
+            if not path.is_file():
+                self._send_error_json(404, "檔案不存在")
+                return
+            data = path.read_bytes()
+            ctype = content_type or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                ctype += "; charset=utf-8"
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            if cache_sec > 0:
+                self.send_header("Cache-Control", f"public, max-age={cache_sec}")
+            else:
+                self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _serve_media_obj(self, obj) -> None:
+            if obj is None:
+                self._send_error_json(404, "找不到媒體檔案")
+                return
+            if obj.redirect_url:
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", obj.redirect_url)
+                self.end_headers()
+                return
+            if obj.local_path is not None:
+                self._serve_file(obj.local_path, content_type=obj.content_type, cache_sec=86400)
+                return
+            self._send_error_json(404, "無法解析媒體路徑")
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            qs = parse_qs(parsed.query)
+
+            try:
+                if path == "/" or path == "/index.html":
+                    self._serve_file(WEB_DIR / "index.html", "text/html")
+                    return
+
+                if path.startswith("/static/"):
+                    rel = unquote(path[len("/static/") :]).lstrip("/")
+                    base = WEB_DIR.resolve()
+                    target = (base / rel).resolve()
+                    try:
+                        target.relative_to(base)
+                    except ValueError:
+                        self._send_error_json(403, "禁止存取")
+                        return
+                    self._serve_file(target)
+                    return
+
+                if path.startswith("/cache/"):
+                    rel = unquote(path[1:])  # 保留 cache/... 相對路徑
+                    self._serve_media_obj(ctx.storage.resolve_cache(rel))
+                    return
+
+                if path.startswith("/media/"):
+                    rel = unquote(path[len("/media/") :])
+                    self._serve_media_obj(ctx.storage.resolve_media(rel))
+                    return
+
+                if path == "/api/health":
+                    conn = ctx.db()
+                    docs = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+                    pages = conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
+                    conn.close()
+                    self._send_json({"status": "ok", "documents": docs, "pages": pages})
+                    return
+
+                if path == "/api/stats":
+                    conn = ctx.db()
+                    data = {
+                        "data_root": str(ctx.data_root),
+                        "documents": conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0],
+                        "pages": conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0],
+                        "ocr_done_pages": conn.execute("SELECT COUNT(*) FROM pages WHERE ocr_status='ocr_done'").fetchone()[0],
+                        "translate_done_pages": conn.execute("SELECT COUNT(*) FROM pages WHERE translate_status='translate_done'").fetchone()[0],
+                        "blocks": conn.execute("SELECT COUNT(*) FROM blocks").fetchone()[0],
+                        "edited_blocks": conn.execute("SELECT COUNT(*) FROM blocks WHERE text_zh_edited IS NOT NULL AND text_zh_edited != ''").fetchone()[0],
+                        "active_tags": conn.execute("SELECT COUNT(DISTINCT tag_id) FROM document_tags WHERE removed=0").fetchone()[0],
+                        "glossary_terms": conn.execute("SELECT COUNT(*) FROM glossary").fetchone()[0],
+                        "docs_md_exists": (ctx.docs_md_dir / "INDEX.md").exists(),
+                    }
+                    conn.close()
+                    self._send_json(data)
+                    return
+
+                if path == "/api/tags":
+                    conn = ctx.db()
+                    rows = [
+                        dict(r)
+                        for r in conn.execute(
+                            """
+                            SELECT t.id, t.name,
+                                   COUNT(CASE WHEN dt.removed = 0 THEN 1 END) AS doc_count
+                            FROM tags t
+                            LEFT JOIN document_tags dt ON dt.tag_id = t.id
+                            GROUP BY t.id
+                            HAVING doc_count > 0
+                            ORDER BY doc_count DESC, t.name ASC
+                            """
+                        ).fetchall()
+                    ]
+                    conn.close()
+                    self._send_json({"tags": rows})
+                    return
+
+                if path == "/api/documents":
+                    tag = (qs.get("tag", [""])[0] or "").strip()
+                    q = (qs.get("q", [""])[0] or "").strip()
+                    collection = (qs.get("collection", [""])[0] or "").strip()
+                    conn = ctx.db()
+                    where: list[str] = []
+                    params: list[Any] = []
+                    if tag:
+                        where.append(
+                            """
+                            EXISTS (
+                                SELECT 1 FROM document_tags dt
+                                JOIN tags t ON t.id = dt.tag_id
+                                WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ?
+                            )
+                            """
+                        )
+                        params.append(tag)
+                    if collection:
+                        where.append("d.collection = ?")
+                        params.append(collection)
+                    if q:
+                        where.append("(d.title LIKE ? OR d.source_rel_path LIKE ?)")
+                        params.extend([f"%{q}%", f"%{q}%"])
+
+                    sql = f"""
+                        SELECT d.id, d.title, d.collection, d.source_rel_path, d.group_key, d.page_count
+                        FROM documents d
+                        {('WHERE ' + ' AND '.join(where)) if where else ''}
+                        ORDER BY d.id ASC
+                    """
+                    docs = [dict(r) for r in conn.execute(sql, params).fetchall()]
+                    tag_map: dict[int, list[dict[str, str]]] = {d["id"]: [] for d in docs}
+                    for r in conn.execute(
+                        """
+                        SELECT dt.document_id, t.name, dt.source
+                        FROM document_tags dt
+                        JOIN tags t ON t.id = dt.tag_id
+                        WHERE dt.removed = 0
+                        ORDER BY t.name ASC
+                        """
+                    ).fetchall():
+                        if r["document_id"] in tag_map:
+                            tag_map[r["document_id"]].append({"name": r["name"], "source": r["source"]})
+                    conn.close()
+                    for d in docs:
+                        fname = doc_filename(d["id"], d["title"])
+                        d["doc_code"] = f"D{d['id']:04d}"
+                        d["tags"] = tag_map.get(d["id"], [])
+                        d["zh_md"] = f"docs_md/zh/{fname}"
+                        d["en_md"] = f"docs_md/en/{fname}"
+                    self._send_json({"documents": docs})
+                    return
+
+                m_doc = re.fullmatch(r"/api/documents/(\d+)", path)
+                if m_doc:
+                    did = int(m_doc.group(1))
+                    conn = ctx.db()
+                    row = conn.execute(
+                        "SELECT id, title, collection, source_rel_path, group_key, page_count, metadata_json FROM documents WHERE id = ?",
+                        (did,),
+                    ).fetchone()
+                    if row is None:
+                        conn.close()
+                        self._send_error_json(404, f"找不到文件 {did}")
+                        return
+                    doc = dict(row)
+                    fname = doc_filename(did, doc["title"])
+                    doc["doc_code"] = f"D{did:04d}"
+                    doc["zh_md"] = f"docs_md/zh/{fname}"
+                    doc["en_md"] = f"docs_md/en/{fname}"
+                    doc["tags"] = [
+                        dict(r)
+                        for r in conn.execute(
+                            """
+                            SELECT t.id, t.name, dt.source, dt.removed, dt.updated_at
+                            FROM document_tags dt
+                            JOIN tags t ON t.id = dt.tag_id
+                            WHERE dt.document_id = ?
+                            ORDER BY dt.removed ASC, t.name ASC
+                            """,
+                            (did,),
+                        ).fetchall()
+                    ]
+                    doc["pages"] = [
+                        dict(r)
+                        for r in conn.execute(
+                            """
+                            SELECT id, page_index, media_rel_path, cache_rel_path,
+                                   width, height, rotation, duplicate_flag,
+                                   ocr_status, translate_status, model_name
+                            FROM pages
+                            WHERE document_id = ?
+                            ORDER BY page_index ASC
+                            """,
+                            (did,),
+                        ).fetchall()
+                    ]
+                    conn.close()
+                    self._send_json(doc)
+                    return
+
+                m_page = re.fullmatch(r"/api/pages/(\d+)", path)
+                if m_page:
+                    pid = int(m_page.group(1))
+                    conn = ctx.db()
+                    prow = conn.execute(
+                        """
+                        SELECT p.id, p.document_id, p.page_index, p.media_rel_path, p.cache_rel_path,
+                               p.width, p.height, p.rotation, p.duplicate_flag,
+                               p.ocr_status, p.translate_status, p.model_name,
+                               d.title AS doc_title
+                        FROM pages p
+                        JOIN documents d ON d.id = p.document_id
+                        WHERE p.id = ?
+                        """,
+                        (pid,),
+                    ).fetchone()
+                    if prow is None:
+                        conn.close()
+                        self._send_error_json(404, f"找不到頁面 {pid}")
+                        return
+                    page = dict(prow)
+                    page["file_name"] = pathlib.PurePosixPath(page["media_rel_path"]).name
+                    page["image_url"] = (
+                        f"/{page['cache_rel_path'].lstrip('/')}"
+                        if page["cache_rel_path"]
+                        else f"/media/{page['media_rel_path'].lstrip('/')}"
+                    )
+                    blocks = []
+                    for b in conn.execute(
+                        """
+                        SELECT id, page_id, reading_order, block_type,
+                               ymin, xmin, ymax, xmax,
+                               text_en, text_zh, text_zh_edited, confidence
+                        FROM blocks
+                        WHERE page_id = ?
+                        ORDER BY reading_order ASC, id ASC
+                        """,
+                        (pid,),
+                    ).fetchall():
+                        eff_zh = b["text_zh_edited"] if (b["text_zh_edited"] is not None and b["text_zh_edited"] != "") else b["text_zh"]
+                        blocks.append(
+                            {
+                                "id": b["id"],
+                                "reading_order": b["reading_order"],
+                                "block_type": b["block_type"],
+                                "bbox": [b["ymin"], b["xmin"], b["ymax"], b["xmax"]],
+                                "text_en": b["text_en"],
+                                "text_zh": b["text_zh"],
+                                "text_zh_edited": b["text_zh_edited"],
+                                "effective_zh": eff_zh,
+                                "is_edited": bool(b["text_zh_edited"]),
+                                "is_html": "<table" in (b["text_en"] or "").lower() or "<table" in (eff_zh or "").lower(),
+                            }
+                        )
+                    page["blocks"] = blocks
+                    conn.close()
+                    self._send_json(page)
+                    return
+
+                if path == "/api/search":
+                    q = (qs.get("q", [""])[0] or "").strip()
+                    tag = (qs.get("tag", [""])[0] or "").strip() or None
+                    lang = (qs.get("lang", ["all"])[0] or "all").strip()
+                    if lang not in ("all", "zh", "en"):
+                        lang = "all"
+                    doc_id_raw = (qs.get("doc_id", [""])[0] or "").strip()
+                    doc_id = int(doc_id_raw) if doc_id_raw.isdigit() else None
+                    try:
+                        limit = max(1, min(200, int(qs.get("limit", ["60"])[0])))
+                    except ValueError:
+                        limit = 60
+                    conn = ctx.db()
+                    hits = search_blocks(conn, q, tag=tag, doc_id=doc_id, lang=lang, limit=limit)
+                    conn.close()
+                    self._send_json({"query": q, "count": len(hits), "hits": hits})
+                    return
+
+                self._send_error_json(404, f"未知路徑：{path}")
+            except Exception as exc:
+                self._send_error_json(500, str(exc))
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+
+            try:
+                body = self._read_json_body()
+
+                m_add_tag = re.fullmatch(r"/api/documents/(\d+)/tags", path)
+                if m_add_tag:
+                    did = int(m_add_tag.group(1))
+                    name = str(body.get("name", "")).strip()
+                    if not name:
+                        self._send_error_json(400, "缺少標籤名稱 name")
+                        return
+                    with ctx.write_lock:
+                        conn = ctx.db()
+                        exists = conn.execute("SELECT 1 FROM documents WHERE id = ?", (did,)).fetchone()
+                        if exists is None:
+                            conn.close()
+                            self._send_error_json(404, f"找不到文件 {did}")
+                            return
+                        res = add_manual_tag(conn, did, name)
+                        conn.commit()
+                        conn.close()
+                        sync_info = ctx.maybe_sync_md(doc_ids=[did])
+                    self._send_json({"ok": True, "tag": res, "docs_md_sync": sync_info})
+                    return
+
+                if path == "/api/tags/rename":
+                    old_name = str(body.get("old_name", "")).strip()
+                    new_name = str(body.get("new_name", "")).strip()
+                    with ctx.write_lock:
+                        conn = ctx.db()
+                        res = rename_tag(conn, old_name, new_name)
+                        conn.commit()
+                        conn.close()
+                        sync_info = ctx.maybe_sync_md()
+                    self._send_json({"ok": True, "result": res, "docs_md_sync": sync_info})
+                    return
+
+                if path == "/api/tags/merge":
+                    src_name = str(body.get("src_name", "")).strip()
+                    dst_name = str(body.get("dst_name", "")).strip()
+                    with ctx.write_lock:
+                        conn = ctx.db()
+                        res = merge_tags(conn, src_name, dst_name)
+                        conn.commit()
+                        conn.close()
+                        sync_info = ctx.maybe_sync_md()
+                    self._send_json({"ok": True, "result": res, "docs_md_sync": sync_info})
+                    return
+
+                if path == "/api/export-md":
+                    with ctx.write_lock:
+                        res = export_docs_md(ctx.db_path, ctx.docs_md_dir)
+                    self._send_json({"ok": True, "result": res})
+                    return
+
+                self._send_error_json(404, f"未知路徑：{path}")
+            except ValueError as exc:
+                self._send_error_json(400, str(exc))
+            except Exception as exc:
+                self._send_error_json(500, str(exc))
+
+        def do_PATCH(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+
+            try:
+                body = self._read_json_body()
+                m_blk = re.fullmatch(r"/api/blocks/(\d+)", path)
+                if m_blk:
+                    bid = int(m_blk.group(1))
+                    if "text_zh_edited" not in body:
+                        self._send_error_json(400, "缺少欄位 text_zh_edited")
+                        return
+                    raw_val = body["text_zh_edited"]
+                    new_val = None if (raw_val is None or str(raw_val).strip() == "") else str(raw_val)
+
+                    with ctx.write_lock:
+                        conn = ctx.db()
+                        row = conn.execute(
+                            """
+                            SELECT b.id, b.page_id, p.document_id, b.text_zh
+                            FROM blocks b
+                            JOIN pages p ON p.id = b.page_id
+                            WHERE b.id = ?
+                            """,
+                            (bid,),
+                        ).fetchone()
+                        if row is None:
+                            conn.close()
+                            self._send_error_json(404, f"找不到區塊 {bid}")
+                            return
+                        conn.execute(
+                            "UPDATE blocks SET text_zh_edited = ? WHERE id = ?",
+                            (new_val, bid),
+                        )
+                        rebuild_page_fts(conn, row["page_id"])
+                        conn.commit()
+                        conn.close()
+                        sync_info = ctx.maybe_sync_md(doc_ids=[row["document_id"]])
+
+                    eff = new_val if new_val is not None else row["text_zh"]
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "block_id": bid,
+                            "text_zh_edited": new_val,
+                            "effective_zh": eff,
+                            "is_edited": new_val is not None,
+                            "docs_md_sync": sync_info,
+                        }
+                    )
+                    return
+
+                self._send_error_json(404, f"未知路徑：{path}")
+            except ValueError as exc:
+                self._send_error_json(400, str(exc))
+            except Exception as exc:
+                self._send_error_json(500, str(exc))
+
+        def do_DELETE(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            qs = parse_qs(parsed.query)
+
+            try:
+                m_rm_q = re.fullmatch(r"/api/documents/(\d+)/tags", path)
+                m_rm_p = re.fullmatch(r"/api/documents/(\d+)/tags/(.+)", path)
+                if m_rm_q or m_rm_p:
+                    did = int((m_rm_q or m_rm_p).group(1))
+                    name = (qs.get("name", [""])[0] if m_rm_q else unquote(m_rm_p.group(2))).strip()
+                    if not name:
+                        self._send_error_json(400, "缺少要移除的標籤名稱")
+                        return
+                    with ctx.write_lock:
+                        conn = ctx.db()
+                        ok = remove_manual_tag(conn, did, name)
+                        conn.commit()
+                        conn.close()
+                        sync_info = ctx.maybe_sync_md(doc_ids=[did]) if ok else None
+                    self._send_json({"ok": True, "removed": ok, "name": name, "docs_md_sync": sync_info})
+                    return
+
+                self._send_error_json(404, f"未知路徑：{path}")
+            except Exception as exc:
+                self._send_error_json(500, str(exc))
+
+    return ArchiveHandler
+
+
+def create_server(
+    data_root: pathlib.Path,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    media_root: pathlib.Path | None = None,
+) -> ThreadingHTTPServer:
+    ctx = AppContext(data_root=data_root, media_root=media_root)
+    return ThreadingHTTPServer((host, port), make_handler(ctx))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="薄後端動態疊層輕量殼 Web 服務")
+    parser.add_argument("--data-root", type=pathlib.Path, default=REPO_ROOT / "pilot_data")
+    parser.add_argument("--media-root", type=pathlib.Path, default=None, help="唯讀原始圖檔根目錄（預設 DATA_ROOT/media）")
+    parser.add_argument("--host", default="127.0.0.1", help="監聽位址（NAS Docker 可設 0.0.0.0）")
+    parser.add_argument("--port", type=int, default=8765, help="監聽埠號（預設 8765）")
+    args = parser.parse_args()
+
+    db_path = args.data_root / "db" / "archive.sqlite"
+    if not db_path.exists():
+        print(f"錯誤：找不到資料庫 {db_path}", file=sys.stderr)
+        raise SystemExit(1)
+
+    httpd = create_server(args.data_root, host=args.host, port=args.port, media_root=args.media_root)
+    print(f"文檔翻譯輕量殼已啟動：http://{args.host}:{args.port}/  (DATA_ROOT={args.data_root.resolve()})", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n正在關閉服務...", flush=True)
+    finally:
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()

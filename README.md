@@ -2,7 +2,7 @@
 
 將英文歷史檔案經由 OCR、中文翻譯並透過圖形介面閱讀，同時建立標準化的流水線設計、成品格式與儲存方式。
 
-> 最後更新：2026-12-19（建立）
+> 最後更新：2026-12-19（補齊 R3 薄後端動態疊層輕量殼、Agent 查詢 CLI 與自動化測試用法）
 
 ## 為什麼做
 
@@ -10,11 +10,45 @@
 
 ## 快速開始
 
-尚未有程式碼與對外服務。待標準化流程定案並實作後，補上安裝、啟動與操作方式。
+### 1. 啟動薄後端動態疊層閱讀器（零外部相依）
+
+直接以系統 Python 3.12+ 啟動（預設讀取本機 `pilot_data/` 資料包，改用 `--data-root` 可指向任意標準資料包）：
+
+```bash
+python3 -X utf8 src/server.py --data-root pilot_data --host 127.0.0.1 --port 8765
+```
+
+啟動後於瀏覽器開啟 `http://127.0.0.1:8765/`：
+- **點擊切換模式（預設）**：點擊頁面空白處或按 `Space` 即時切換「中文動態疊層 ↔ 原始英文頁面」。
+- **左右對照模式**：按 `V` 或點擊「視圖」按鈕切換左右並排對照（雙側區塊懸停／點擊聯動高亮）。
+- **檢索、校對與彈性標籤**：左側支援 SQLite FTS5 中英文全文檢索與標籤／目錄樹導覽；右側支援區塊譯文人工修訂（獨立存於 `text_zh_edited`）及文件標籤增刪改併，並即時同步 `docs_md/`。
+
+### 2. Agent 與終端機查詢 CLI
+
+```bash
+python3 -X utf8 src/archive_cli.py stats
+python3 -X utf8 src/archive_cli.py tags
+python3 -X utf8 src/archive_cli.py search 尹仲容 --json
+python3 -X utf8 src/archive_cli.py show D0001 --page 1 --lang both
+python3 -X utf8 src/archive_cli.py tag add D0001 "重點史料"
+python3 -X utf8 src/archive_cli.py export-md
+```
+
+### 3. 由既有底稿零費用重建 SQLite 與 `docs_md/`
+
+```bash
+python3 -X utf8 src/import_raw_runs.py --data-root pilot_data
+```
 
 ## 開發與驗證
 
-尚未有程式碼。待實作啟動後，再補齊建置、測試與 `tools/verify_state.py` 驗證項目。
+執行 R3 端對端自動化測試（不依賴本機資料包、不呼叫任何付費 API）：
+
+```bash
+python3 -X utf8 -m unittest discover -s tests -v
+```
+
+完整專案驗證項目（`tools/verify_state.py`）將於 R4 補齊。
 
 ## 協作方式
 
