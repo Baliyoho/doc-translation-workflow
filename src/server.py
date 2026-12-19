@@ -33,6 +33,7 @@ from db import (
     remove_manual_tag,
     rename_tag,
     search_blocks,
+    set_folder_tag_level,
 )
 from export_md import doc_filename, export_docs_md
 from storage import LocalMediaStorage, MediaStorage, PrefixUrlMediaStorage
@@ -202,12 +203,17 @@ def make_handler(ctx: AppContext):
                         for r in conn.execute(
                             """
                             SELECT t.id, t.name, t.kind,
-                                   COUNT(CASE WHEN dt.removed = 0 THEN 1 END) AS doc_count
+                                   COUNT(CASE WHEN dt.removed = 0 THEN 1 END) AS doc_count,
+                                   MIN(CASE WHEN dt.removed = 0 AND dt.level > 0 THEN dt.level END) AS min_level
                             FROM tags t
                             LEFT JOIN document_tags dt ON dt.tag_id = t.id
                             GROUP BY t.id
                             HAVING doc_count > 0
-                            ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, doc_count DESC, t.name ASC
+                            ORDER BY
+                                CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END,
+                                COALESCE(min_level, 999) ASC,
+                                doc_count DESC,
+                                t.name ASC
                             """
                         ).fetchall()
                     ]
@@ -266,19 +272,19 @@ def make_handler(ctx: AppContext):
                         ORDER BY d.id ASC
                     """
                     docs = [dict(r) for r in conn.execute(sql, params).fetchall()]
-                    tag_map: dict[int, list[dict[str, str]]] = {d["id"]: [] for d in docs}
+                    tag_map: dict[int, list[dict[str, Any]]] = {d["id"]: [] for d in docs}
                     for r in conn.execute(
                         """
-                        SELECT dt.document_id, t.name, t.kind, dt.source
+                        SELECT dt.document_id, t.name, t.kind, dt.source, dt.level
                         FROM document_tags dt
                         JOIN tags t ON t.id = dt.tag_id
                         WHERE dt.removed = 0
-                        ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, t.name ASC
+                        ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, dt.level ASC, t.name ASC
                         """
                     ).fetchall():
                         if r["document_id"] in tag_map:
                             tag_map[r["document_id"]].append(
-                                {"name": r["name"], "kind": r["kind"], "source": r["source"]}
+                                {"name": r["name"], "kind": r["kind"], "source": r["source"], "level": r["level"]}
                             )
                     conn.close()
                     for d in docs:
@@ -314,11 +320,11 @@ def make_handler(ctx: AppContext):
                         dict(r)
                         for r in conn.execute(
                             """
-                            SELECT t.id, t.name, t.kind, dt.source, dt.removed, dt.updated_at
+                            SELECT t.id, t.name, t.kind, dt.source, dt.level, dt.removed, dt.updated_at
                             FROM document_tags dt
                             JOIN tags t ON t.id = dt.tag_id
                             WHERE dt.document_id = ?
-                            ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, dt.removed ASC, t.name ASC
+                            ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, dt.removed ASC, dt.level ASC, t.name ASC
                             """,
                             (did,),
                         ).fetchall()
@@ -435,6 +441,8 @@ def make_handler(ctx: AppContext):
                     did = int(m_add_tag.group(1))
                     name = str(body.get("name", "")).strip()
                     kind = str(body.get("kind", "curated") or "curated").strip()
+                    raw_level = body.get("level")
+                    level = int(raw_level) if (raw_level is not None and str(raw_level).strip() != "") else None
                     if not name:
                         self._send_error_json(400, "缺少標籤名稱 name")
                         return
@@ -445,7 +453,7 @@ def make_handler(ctx: AppContext):
                             conn.close()
                             self._send_error_json(404, f"找不到文件 {did}")
                             return
-                        res = add_manual_tag(conn, did, name, kind=kind)
+                        res = add_manual_tag(conn, did, name, kind=kind, level=level)
                         conn.commit()
                         conn.close()
                         sync_info = ctx.maybe_sync_md(doc_ids=[did])
@@ -496,6 +504,24 @@ def make_handler(ctx: AppContext):
 
             try:
                 body = self._read_json_body()
+                m_doc_tag = re.fullmatch(r"/api/documents/(\d+)/tags", path)
+                if m_doc_tag:
+                    did = int(m_doc_tag.group(1))
+                    name = str(body.get("name", "")).strip()
+                    raw_level = body.get("level")
+                    if not name or raw_level is None:
+                        self._send_error_json(400, "缺少欄位 name 或 level")
+                        return
+                    level = int(raw_level)
+                    with ctx.write_lock:
+                        conn = ctx.db()
+                        res = set_folder_tag_level(conn, did, name, level)
+                        conn.commit()
+                        conn.close()
+                        sync_info = ctx.maybe_sync_md(doc_ids=[did])
+                    self._send_json({"ok": True, "tag": res, "docs_md_sync": sync_info})
+                    return
+
                 m_blk = re.fullmatch(r"/api/blocks/(\d+)", path)
                 if m_blk:
                     bid = int(m_blk.group(1))

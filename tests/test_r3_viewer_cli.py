@@ -37,8 +37,8 @@ def _seed_sample_data_root(root: pathlib.Path) -> pathlib.Path:
         VALUES (1, '1958 SAJM First Meeting', 'NARA', 'NARA/SAJM/1958 SAJM First Meeting', '', 1)
         """
     )
-    attach_auto_tag(conn, 1, "SAJM", source="folder")
-    attach_auto_tag(conn, 1, "財經會報", source="folder")
+    attach_auto_tag(conn, 1, "NARA", source="folder", level=1)
+    attach_auto_tag(conn, 1, "SAJM", source="folder", level=2)
     conn.execute(
         """
         INSERT INTO pages (id, document_id, page_index, media_rel_path, cache_rel_path, sha256, width, height, rotation, ocr_status, translate_status, model_name)
@@ -163,10 +163,12 @@ class TestR3ViewerAndCLI(unittest.TestCase):
         self.assertEqual(hits[0]["doc_code"], "D0001")
 
         run_cli("tag", "add", "D0001", "重點史料")
+        run_cli("tag", "set-level", "D0001", "SAJM", "3")
         docs = run_cli("docs", "--tag", "重點史料", "--tag-kind", "curated")
         self.assertEqual(len(docs), 1)
         self.assertIn("重點史料", docs[0]["curated_tags"])
-        self.assertIn("SAJM", docs[0]["folder_tags"])
+        sajm_entry = [t for t in docs[0]["folder_tags"] if t["name"] == "SAJM"][0]
+        self.assertEqual(sajm_entry["level"], 3)
         # 驗證 docs_md frontmatter 同時區分 tags 與 folder_tags
         zh_file = list((self.root / "docs_md" / "zh").glob("D0001-*.md"))[0]
         zh_md = zh_file.read_text(encoding="utf-8")
@@ -240,6 +242,15 @@ class TestR3ViewerAndCLI(unittest.TestCase):
             st, t_rm = req_json("DELETE", "/api/documents/1/tags?" + urlencode({"name": "糖業專題", "kind": "curated"}))
             self.assertEqual(st, 200)
             self.assertTrue(t_rm["removed"])
+
+            # 調整資料夾標籤層級（驅動目錄樹）
+            st, lvl_res = req_json("PATCH", "/api/documents/1/tags", {"name": "SAJM", "level": 3})
+            self.assertEqual(st, 200)
+            self.assertEqual(lvl_res["tag"]["level"], 3)
+            st, d_res = req_json("GET", "/api/documents/1")
+            self.assertEqual(st, 200)
+            sajm_t = [t for t in d_res["tags"] if t["kind"] == "folder" and t["name"] == "SAJM"][0]
+            self.assertEqual(sajm_t["level"], 3)
         finally:
             httpd.shutdown()
             httpd.server_close()

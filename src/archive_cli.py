@@ -21,6 +21,7 @@ from db import (
     remove_manual_tag,
     rename_tag,
     search_blocks,
+    set_folder_tag_level,
     strip_html_text,
 )
 from export_md import doc_filename, export_docs_md
@@ -185,19 +186,19 @@ def cmd_docs(args: argparse.Namespace) -> int:
     for d in docs:
         trows = conn.execute(
             """
-            SELECT t.name, t.kind, dt.source
+            SELECT t.name, t.kind, dt.source, dt.level
             FROM document_tags dt
             JOIN tags t ON t.id = dt.tag_id
             WHERE dt.document_id = ? AND dt.removed = 0
-            ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, t.name
+            ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, dt.level ASC, t.name ASC
             """,
             (d["id"],),
         ).fetchall()
         fname = doc_filename(d["id"], d["title"])
         d["doc_code"] = f"D{d['id']:04d}"
         d["curated_tags"] = [r["name"] for r in trows if r["kind"] == "curated"]
-        d["folder_tags"] = [r["name"] for r in trows if r["kind"] == "folder"]
-        d["tags"] = d["curated_tags"] + d["folder_tags"]
+        d["folder_tags"] = [{"name": r["name"], "level": r["level"]} for r in trows if r["kind"] == "folder"]
+        d["tags"] = d["curated_tags"] + [r["name"] for r in trows if r["kind"] == "folder"]
         d["en_md"] = f"docs_md/en/{fname}"
         d["zh_md"] = f"docs_md/zh/{fname}"
     conn.close()
@@ -208,11 +209,11 @@ def cmd_docs(args: argparse.Namespace) -> int:
             return
         for d in items:
             c_s = " / ".join(d["curated_tags"]) if d["curated_tags"] else "（無）"
-            f_s = " / ".join(d["folder_tags"]) if d["folder_tags"] else "（無）"
+            f_s = " > ".join(f"L{t['level']}:{t['name']}" for t in d["folder_tags"]) if d["folder_tags"] else "（無）"
             print(f"{d['doc_code']}  ({d['page_count']}頁)  {d['title']}")
-            print(f"       正式歸類：{c_s}")
-            print(f"       原資料夾：{f_s}")
-            print(f"       檔案：{d['zh_md']}  |  {d['en_md']}")
+            print(f"       正式標籤　：{c_s}")
+            print(f"       資料夾標籤：{f_s}")
+            print(f"       檔案　　　：{d['zh_md']}  |  {d['en_md']}")
 
     _print_output(docs, args.json, fmt)
     return 0
@@ -366,11 +367,11 @@ def cmd_tag(args: argparse.Namespace) -> int:
             dict(r)
             for r in conn.execute(
                 """
-                SELECT t.name, t.kind, dt.source, dt.removed, dt.updated_at
+                SELECT t.name, t.kind, dt.source, dt.level, dt.removed, dt.updated_at
                 FROM document_tags dt
                 JOIN tags t ON t.id = dt.tag_id
                 WHERE dt.document_id = ?
-                ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, dt.removed ASC, t.name ASC
+                ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, dt.removed ASC, dt.level ASC, t.name ASC
                 """,
                 (did,),
             ).fetchall()
@@ -380,7 +381,7 @@ def cmd_tag(args: argparse.Namespace) -> int:
         def fmt_list(items: list[dict[str, Any]]) -> None:
             print(f"D{did:04d} 標籤狀態：")
             for r in items:
-                k_lbl = "正式歸類" if r["kind"] == "curated" else "原資料夾"
+                k_lbl = "正式" if r["kind"] == "curated" else f"資料夾 L{r['level']}"
                 status = "已移除" if r["removed"] else "啟用"
                 print(f"  - [{k_lbl}] {r['name']}  ({r['source']} / {status})")
 
@@ -390,7 +391,11 @@ def cmd_tag(args: argparse.Namespace) -> int:
     sync_doc_ids: list[int] | None = None
     if args.tag_cmd == "add":
         did = parse_doc_id(args.doc_ref)
-        res = add_manual_tag(conn, did, args.tag_name, kind=args.kind)
+        res = add_manual_tag(conn, did, args.tag_name, kind=args.kind, level=args.level)
+        sync_doc_ids = [did]
+    elif args.tag_cmd == "set-level":
+        did = parse_doc_id(args.doc_ref)
+        res = set_folder_tag_level(conn, did, args.tag_name, args.level)
         sync_doc_ids = [did]
     elif args.tag_cmd == "remove":
         did = parse_doc_id(args.doc_ref)
@@ -520,12 +525,20 @@ def build_parser() -> argparse.ArgumentParser:
     pt_list.add_argument("doc_ref")
     pt_list.set_defaults(func=cmd_tag)
 
-    pt_add = tag_sub.add_parser("add", parents=[common], help="新增文件標籤（預設正式歸類 curated）")
+    pt_add = tag_sub.add_parser("add", parents=[common], help="新增文件標籤（預設正式標籤 curated）")
     pt_add.add_argument("doc_ref")
     pt_add.add_argument("tag_name")
     pt_add.add_argument("--kind", choices=["curated", "folder"], default="curated")
+    pt_add.add_argument("--level", type=int, default=None, help="資料夾標籤層級（1 起算，僅 kind=folder 適用）")
     pt_add.add_argument("--no-sync-md", action="store_true")
     pt_add.set_defaults(func=cmd_tag)
+
+    pt_lvl = tag_sub.add_parser("set-level", parents=[common], help="調整文件資料夾標籤的層級（1 起算）")
+    pt_lvl.add_argument("doc_ref")
+    pt_lvl.add_argument("tag_name")
+    pt_lvl.add_argument("level", type=int)
+    pt_lvl.add_argument("--no-sync-md", action="store_true")
+    pt_lvl.set_defaults(func=cmd_tag)
 
     pt_rm = tag_sub.add_parser("remove", parents=[common], help="移除文件標籤（防重掃還原）")
     pt_rm.add_argument("doc_ref")

@@ -368,31 +368,65 @@
     return a.localeCompare(b, "zh-Hant", { numeric: true, sensitivity: "base" });
   }
 
+  function getDocFolderBranches(doc) {
+    // 直接由該文件的「資料夾標籤＋層級 (level)」決定目錄樹路徑
+    const fTags = (doc.tags || [])
+      .filter((t) => t.kind === "folder" && !t.removed)
+      .sort((a, b) => (a.level || 1) - (b.level || 1) || naturalCmp(a.name, b.name));
+    if (!fTags.length) return [[]];
+
+    const byLevel = new Map();
+    for (const t of fTags) {
+      const lvl = Math.max(1, Number(t.level) || 1);
+      if (!byLevel.has(lvl)) byLevel.set(lvl, []);
+      byLevel.get(lvl).push(t.name);
+    }
+
+    let branches = [[]];
+    for (const lvl of Array.from(byLevel.keys()).sort((a, b) => a - b)) {
+      const names = byLevel.get(lvl);
+      const next = [];
+      for (const prefix of branches) {
+        for (const n of names) {
+          next.push([...prefix, n]);
+          if (next.length >= 16) break;
+        }
+        if (next.length >= 16) break;
+      }
+      branches = next;
+    }
+    return branches;
+  }
+
+  function getDocLeafLabel(doc) {
+    if (doc.group_key) {
+      return doc.group_key === "__unprefixed__" ? "未分組" : doc.group_key;
+    }
+    const parts = (doc.source_rel_path || "").split("/").filter(Boolean);
+    return parts[parts.length - 1] || doc.title;
+  }
+
   function buildFolderTree(docs) {
     const root = { name: "", path: "", folders: new Map(), docs: [] };
     const allFolderPaths = [];
 
     for (const d of docs) {
-      const parts = (d.source_rel_path || "").split("/").filter(Boolean);
-      const isSplit = Boolean(d.group_key);
-      const folderParts = isSplit ? parts : parts.slice(0, -1);
-      const leafLabel = isSplit
-        ? d.group_key === "__unprefixed__"
-          ? "未分組"
-          : d.group_key
-        : parts[parts.length - 1] || d.title;
+      const leafLabel = getDocLeafLabel(d);
+      const branches = getDocFolderBranches(d);
 
-      let node = root;
-      let acc = "";
-      for (const seg of folderParts) {
-        acc = acc ? `${acc}/${seg}` : seg;
-        if (!node.folders.has(seg)) {
-          node.folders.set(seg, { name: seg, path: acc, folders: new Map(), docs: [] });
-          allFolderPaths.push(acc);
+      for (const folderParts of branches) {
+        let node = root;
+        let acc = "";
+        for (const seg of folderParts) {
+          acc = acc ? `${acc}/${seg}` : seg;
+          if (!node.folders.has(seg)) {
+            node.folders.set(seg, { name: seg, path: acc, folders: new Map(), docs: [] });
+            allFolderPaths.push(acc);
+          }
+          node = node.folders.get(seg);
         }
-        node = node.folders.get(seg);
+        node.docs.push({ doc: d, label: leafLabel });
       }
-      node.docs.push({ doc: d, label: leafLabel });
     }
 
     return { root, allFolderPaths };
@@ -400,12 +434,12 @@
 
   function expandAncestorsForDoc(doc) {
     if (!doc) return;
-    const parts = (doc.source_rel_path || "").split("/").filter(Boolean);
-    const folderParts = doc.group_key ? parts : parts.slice(0, -1);
-    let acc = "";
-    for (const seg of folderParts) {
-      acc = acc ? `${acc}/${seg}` : seg;
-      state.expandedTreePaths.add(acc);
+    for (const folderParts of getDocFolderBranches(doc)) {
+      let acc = "";
+      for (const seg of folderParts) {
+        acc = acc ? `${acc}/${seg}` : seg;
+        state.expandedTreePaths.add(acc);
+      }
     }
   }
 
@@ -721,8 +755,18 @@
 
     const activeCurated = doc.tags.filter((t) => t.kind === "curated" && !t.removed);
     const removedCurated = doc.tags.filter((t) => t.kind === "curated" && t.removed);
-    const activeFolder = doc.tags.filter((t) => t.kind === "folder" && !t.removed);
-    const removedFolder = doc.tags.filter((t) => t.kind === "folder" && t.removed);
+    const activeFolder = doc.tags
+      .filter((t) => t.kind === "folder" && !t.removed)
+      .sort((a, b) => (a.level || 1) - (b.level || 1) || naturalCmp(a.name, b.name));
+    const removedFolder = doc.tags
+      .filter((t) => t.kind === "folder" && t.removed)
+      .sort((a, b) => (a.level || 1) - (b.level || 1) || naturalCmp(a.name, b.name));
+    const maxFolderLvl = activeFolder.reduce((m, t) => Math.max(m, Number(t.level) || 1), 0);
+    const defaultNextLvl = Math.min(6, maxFolderLvl + 1);
+    const lvlOptions = (selected) =>
+      [1, 2, 3, 4, 5, 6]
+        .map((n) => `<option value="${n}"${n === selected ? " selected" : ""}>L${n}</option>`)
+        .join("");
     const editingCurated = state.curatedTagEditMode;
     const editingFolder = state.folderTagEditMode;
 
@@ -803,7 +847,7 @@
       <div class="card">
         <div class="card-head">
           <span>資料夾標籤</span>
-          <button id="toggleFolderEditBtn" class="icon-dots-btn${editingFolder ? " active" : ""}" type="button" title="${editingFolder ? "結束編輯" : "編輯資料夾標籤"}">${editingFolder ? "完成" : "⋯"}</button>
+          <button id="toggleFolderEditBtn" class="icon-dots-btn${editingFolder ? " active" : ""}" type="button" title="${editingFolder ? "結束編輯" : "編輯資料夾標籤與層級"}">${editingFolder ? "完成" : "⋯"}</button>
         </div>
         <div>
           ${
@@ -813,6 +857,11 @@
                     (t) => `
                 <div class="tag-row">
                   <div class="tag-row-left">
+                    ${
+                      editingFolder
+                        ? `<select class="lvl-select" data-lvl-tag="${esc(t.name)}" title="調整此資料夾標籤在目錄樹的層級">${lvlOptions(Number(t.level) || 1)}</select>`
+                        : `<span class="lvl-badge">L${Number(t.level) || 1}</span>`
+                    }
                     <span>${esc(t.name)}</span>
                   </div>
                   ${
@@ -831,6 +880,7 @@
         ${
           editingFolder
             ? `<form id="addFolderForm" class="inline-form">
+                 <select id="newFolderLevel" class="lvl-select" title="指定層級">${lvlOptions(defaultNextLvl)}</select>
                  <input id="newFolderInput" type="text" placeholder="新增資料夾標籤…" list="folderTagsDatalist" required />
                  <datalist id="folderTagsDatalist">
                    ${state.folderTags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
@@ -846,10 +896,22 @@
                  ${removedFolder
                    .map(
                      (t) =>
-                       `<button class="small" style="margin:2px;" data-restore-tag="${esc(t.name)}" data-restore-kind="folder" type="button">＋ 復原：${esc(t.name)}</button>`
+                       `<button class="small" style="margin:2px;" data-restore-tag="${esc(t.name)}" data-restore-kind="folder" data-restore-lvl="${Number(t.level) || 1}" type="button">＋ 復原：L${Number(t.level) || 1} ${esc(t.name)}</button>`
                    )
                    .join("")}
                </div>`
+            : ""
+        }
+        ${
+          editingFolder
+            ? `<details class="collapse-box">
+                 <summary>全域改名／合併資料夾標籤（同步更新目錄樹）</summary>
+                 <form id="renameFolderTagForm" class="inline-form" style="flex-direction:column;margin-top:8px;">
+                   <input id="renameFolderOldInput" type="text" placeholder="原資料夾標籤名稱…" list="folderTagsDatalist" required />
+                   <input id="renameFolderNewInput" type="text" placeholder="新名稱（已存在則合併）…" required />
+                   <button type="submit">套用改名／合併</button>
+                 </form>
+               </details>`
             : ""
         }
       </div>
@@ -892,22 +954,45 @@
       addFolderForm.onsubmit = async (e) => {
         e.preventDefault();
         const inp = document.getElementById("newFolderInput");
+        const lvlSel = document.getElementById("newFolderLevel");
         const name = inp.value.trim();
+        const level = Number(lvlSel.value) || 1;
         if (!name) return;
         try {
           await api(`/api/documents/${doc.id}/tags`, {
             method: "POST",
-            body: JSON.stringify({ name, kind: "folder" }),
+            body: JSON.stringify({ name, kind: "folder", level }),
           });
           state.currentDoc = await api(`/api/documents/${doc.id}`);
+          expandAncestorsForDoc(state.currentDoc);
           await refreshTagsAndDocs();
           renderInspector();
-          showToast(`已新增資料夾標籤「${name}」`);
+          showToast(`已新增資料夾標籤「L${level} ${name}」並更新目錄樹`);
         } catch (err) {
           showToast(`失敗：${err.message}`);
         }
       };
     }
+
+    els.inspBody.querySelectorAll("[data-lvl-tag]").forEach((sel) => {
+      sel.onchange = async () => {
+        const name = sel.dataset.lvlTag;
+        const level = Number(sel.value) || 1;
+        try {
+          await api(`/api/documents/${doc.id}/tags`, {
+            method: "PATCH",
+            body: JSON.stringify({ name, level }),
+          });
+          state.currentDoc = await api(`/api/documents/${doc.id}`);
+          expandAncestorsForDoc(state.currentDoc);
+          await refreshTagsAndDocs();
+          renderInspector();
+          showToast(`已將「${name}」調整為 L${level} 並更新目錄樹`);
+        } catch (err) {
+          showToast(`失敗：${err.message}`);
+        }
+      };
+    });
 
     els.inspBody.querySelectorAll("[data-rm-tag]").forEach((btn) => {
       btn.onclick = async () => {
@@ -919,9 +1004,10 @@
             { method: "DELETE" }
           );
           state.currentDoc = await api(`/api/documents/${doc.id}`);
+          expandAncestorsForDoc(state.currentDoc);
           await refreshTagsAndDocs();
           renderInspector();
-          showToast(kind === "folder" ? `已移除資料夾標籤「${name}」` : `已移除正式標籤「${name}」`);
+          showToast(kind === "folder" ? `已移除資料夾標籤「${name}」並更新目錄樹` : `已移除正式標籤「${name}」`);
         } catch (err) {
           showToast(`失敗：${err.message}`);
         }
@@ -932,12 +1018,14 @@
       btn.onclick = async () => {
         const name = btn.dataset.restoreTag;
         const kind = btn.dataset.restoreKind;
+        const level = btn.dataset.restoreLvl ? Number(btn.dataset.restoreLvl) : undefined;
         try {
           await api(`/api/documents/${doc.id}/tags`, {
             method: "POST",
-            body: JSON.stringify({ name, kind }),
+            body: JSON.stringify({ name, kind, ...(level ? { level } : {}) }),
           });
           state.currentDoc = await api(`/api/documents/${doc.id}`);
+          expandAncestorsForDoc(state.currentDoc);
           await refreshTagsAndDocs();
           renderInspector();
           showToast(`已復原標籤「${name}」`);
@@ -946,6 +1034,29 @@
         }
       };
     });
+
+    const renameFolderTagForm = document.getElementById("renameFolderTagForm");
+    if (renameFolderTagForm) {
+      renameFolderTagForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const oldName = document.getElementById("renameFolderOldInput").value.trim();
+        const newName = document.getElementById("renameFolderNewInput").value.trim();
+        if (!oldName || !newName) return;
+        try {
+          await api("/api/tags/rename", {
+            method: "POST",
+            body: JSON.stringify({ old_name: oldName, new_name: newName, kind: "folder" }),
+          });
+          state.currentDoc = await api(`/api/documents/${doc.id}`);
+          expandAncestorsForDoc(state.currentDoc);
+          await refreshTagsAndDocs();
+          renderInspector();
+          showToast(`已更新資料夾標籤與目錄樹：${oldName} → ${newName}`);
+        } catch (err) {
+          showToast(`失敗：${err.message}`);
+        }
+      };
+    }
 
     const renameTagForm = document.getElementById("renameTagForm");
     if (renameTagForm) {

@@ -836,6 +836,31 @@ textarea.editor:focus {
   word-break: break-all;
 }
 
+.lvl-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(86, 180, 249, 0.14);
+  border: 1px solid rgba(86, 180, 249, 0.32);
+  color: #7dd3fc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lvl-select {
+  background: var(--surface);
+  color: #7dd3fc;
+  border: 1px solid #363e4f;
+  border-radius: 5px;
+  padding: 2px 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
 .tag-row-actions {
   display: flex;
   align-items: center;

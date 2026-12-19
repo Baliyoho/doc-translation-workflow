@@ -233,11 +233,11 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
     folder_map: dict[int, list[str]] = {d["id"]: [] for d in docs}
     for r in conn.execute(
         """
-        SELECT dt.document_id, t.name, t.kind
+        SELECT dt.document_id, t.name, t.kind, dt.level
         FROM document_tags dt
         JOIN tags t ON t.id = dt.tag_id
         WHERE dt.removed = 0
-        ORDER BY dt.document_id, t.kind, t.name
+        ORDER BY dt.document_id, t.kind, dt.level ASC, t.name ASC
         """
     ).fetchall():
         if r["document_id"] in curated_map:

@@ -87,7 +87,7 @@ def ingest_directory(
         rel_dir = folder.relative_to(media_root)
         parts = rel_dir.parts
         collection = parts[0] if parts else media_root.name
-        parent_tags = list(parts[1:-1]) if len(parts) > 2 else []
+        parent_tags = list(parts[:-1]) if len(parts) > 1 else []
         leaf_name = parts[-1] if parts else media_root.name
 
         # 檢查是否為多日期前綴資料夾（方案 3-2）
@@ -139,8 +139,8 @@ def ingest_directory(
             ).fetchone()["id"]
             stats["documents"] += 1
 
-            for tname in doc_tags:
-                attach_auto_tag(conn, doc_id, tname, source="folder")
+            for lvl, tname in enumerate(doc_tags, start=1):
+                attach_auto_tag(conn, doc_id, tname, source="folder", kind="folder", level=lvl)
 
             for idx, fpath in enumerate(g_files, start=1):
                 rel_media = fpath.relative_to(media_root).as_posix()
