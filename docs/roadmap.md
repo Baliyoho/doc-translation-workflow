@@ -21,7 +21,7 @@
 | ID | 項目 | 狀態 | 相依 | 優先 | 誰能動 |
 |---|---|---|---|---|---|
 | R1 | 討論並定案標準化流程設計（流水線架構、成品格式、儲存方式與 `.gitignore` 補齊） | 通過（2026-12-19，見 [workflow-design.md](workflow-design.md) 與 [history.md](history.md)） | — | P1 | 🤝 |
-| R1a | 在 74 頁 `test_samples/` 執行零費用本機實測（方案 3-2 入庫、SQLite 建庫、macOS Vision 自動轉正與抓框預覽） | 未達成 | R1 | P1 | 🤖 |
+| R1a | 在 74 頁 `test_samples/` 執行零費用本機實測（方案 3-2 入庫、SQLite 建庫、macOS Vision 自動轉正與抓框預覽） | 通過（2026-12-19，74 頁 10.4 秒，旋轉 74/74 準確，見 `src/run_pilot_local.py`） | R1 | P1 | 🤖 |
 | R1b | 在 `test_samples/` 執行 Gemini VLM 路線（4-B vs 4-C）與模型等級實測，估算 6,464 頁總費用並拍板全量模型 | 未達成 | R1a | P1 | 🤝 |
 | R2 | 實作英文歷史檔案 OCR 與中文翻譯流水線（含 Batch API、斷點續跑與 `glossary`） | 未達成 | R1b | P2 | 🤖 |
 | R3 | 實作薄後端與瀏覽器動態疊層輕量殼（點擊切換／並排對照、標籤瀏覽、中英文全文檢索） | 未達成 | R1a | P2 | 🤖 |

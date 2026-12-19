@@ -73,7 +73,12 @@
 
 ## 專案本體
 
-尚未有程式碼。待標準化流程（流水線設計、成品格式、儲存方式）定案並開始實作後，再補上實際目錄與元件。
+| 目錄／元件 | 職責 | 進入點 | 相依 |
+|---|---|---|---|
+| `src/db.py` | SQLite + FTS5 資料庫初始化、CJK bigram 檢索分詞與單頁索引重建 | `from db import connect` | Python 3.12+（`sqlite3`） |
+| `src/ingest.py` | 方案 3-2 唯讀入庫掃描器（`Document` 切分、父資料夾轉 `tags`、自然排序、重複檔名標記） | `python3 src/ingest.py --media-root ... --db ...` | `src/db.py`、Pillow |
+| `src/vision_ocr.swift` | macOS 原生 Vision 引擎：四方向自動轉正偵測、`.accurate` 英文 OCR 與歸一化座標輸出 | `swiftc -O src/vision_ocr.swift -o tmp/vision_ocr` | macOS Swift / Vision / CoreGraphics |
+| `src/run_pilot_local.py` | 本機零費用實測編排器（入庫 → 平行 Vision 抓框 → 轉正 WebP 快取 → 段落合併入庫 → 互動式 HTML 預覽） | `python3 -X utf8 src/run_pilot_local.py` | `src/db.py`、`src/ingest.py`、`src/vision_ocr.swift`、Pillow |
 
 ## 資料流
 
@@ -81,4 +86,4 @@
 
 ## 不在 Git 的東西
 
-`.env`、`source/`（原始歷史檔案，唯讀不動）、`test_samples/`（從 `source/` 複製的測試樣本）——各機器保有自己的本地副本（後續輸出／資料庫目錄定案後再補列）。Git 存的是 source 與文件，不是資料備份；換機器時這些不會跟著過去，所以 `HANDOFF.md` 的「本機能力」要寫明這台有哪些、缺哪些。
+`.env`、`source/`（原始歷史檔案，唯讀不動）、`test_samples/`（從 `source/` 複製的 74 頁測試樣本）、`pilot_data/`（本機實測產出的 SQLite、WebP 快取、Vision 原始 JSON 與預覽頁）——各機器保有自己的本地副本。Git 存的是 source 與文件，不是資料備份；換機器時這些不會跟著過去，所以 `HANDOFF.md` 的「本機能力」要寫明這台有哪些、缺哪些。

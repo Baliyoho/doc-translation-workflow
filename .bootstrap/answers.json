@@ -10,8 +10,8 @@
     "LANG": "繁體中文",
     "TZ": "Asia/Taipei",
     "SECRETS": ".env",
-    "RUNTIME_DIRS": "source/, test_samples/",
-    "STACK_DIRS": "",
+    "RUNTIME_DIRS": "source/, test_samples/, pilot_data/",
+    "STACK_DIRS": "src/",
     "VERIFY_TARGETS": "",
     "FORBIDDEN_OPS": "",
     "TODAY": "2026-12-19"
