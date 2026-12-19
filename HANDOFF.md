@@ -1,7 +1,7 @@
 # HANDOFF — 工作交接狀態
 
-- **交接時間**：2026-12-19 20:57（+08）
-- **交棒者**：`Mac` ／ `Antigravity App`（完成 R3 薄後端動態疊層輕量殼、父子層級資料夾標籤與目錄樹連動、`docs_md/` 衍生匯出與 Agent 查詢 CLI）
+- **交接時間**：2026-12-19 21:09（+08）
+- **交棒者**：`Mac` ／ `Antigravity App`（調整閱讀器輕量殼工具列：中文層疊／原圖固定寬度雙態切換、底部翻頁列、頂部右側檔案資訊圖示開關）
 
 ## 任務目標
 
@@ -11,13 +11,13 @@
 
 - Repo：public `Baliyoho/doc-translation-workflow`；預設分支：`main`。
 - **工作分支**：無。
-- **工作中**：`Mac` ／ `Antigravity App` ／ `㊣　12.19.20｜閱讀器UI調整｜工作中｜交棒0次`，2026-12-19 21:00 (+08) 開工
+- **工作中**：無（已交棒）
 - 本機能力：M6 Mac mini 24GB RAM、macOS 27.2.1（arm64）、Python 3.15.2（含 Pillow）、Swift 6.4.2、`uv`、`.venv_paddle/`（Python 3.12 含 `paddlepaddle 3.3.1`、`paddleocr 3.8.0`、`mlx-vlm 0.8.5`、`google-genai 3.12.0`）、本機快取 `PP-DocLayoutV4` 與 `mlx-community/PaddleOCR-VL-1.8-bf16`、`gh` 已登入 `Baliyoho`；`.env` 已配置 Google AI Studio `GEMINI_API_KEY`（帳單是否折抵免費贈送額度待使用者於瀏覽器核對確認）。
 
 ## 目前進度
 
 - 第 1 期（R1、R1a、R1b、R1c）通過：方案 B 三階段模型選型、雙軌標籤（正式標籤 `curated` ＋父子樹資料夾標籤 `folder`）與 `docs_md/` 衍生層規格均已落地於 `docs/workflow-design.md` 與 `docs/history.md`。
-- **R3 通過**：薄後端（`src/server.py`、`src/storage.py`）、瀏覽器動態疊層輕量殼（`src/web/`：單頁點擊切換／左右並排對照、像素框自適應字級與 `A−/A+`、FTS5 中英文檢索、Finder 風格目錄樹由資料夾標籤 `parent_id` 父子樹直接驅動、右欄檔案位置＋雙類唯讀／`⋯` 切換編輯標籤卡）、`docs_md/` 匯出（`src/export_md.py`）、底稿零費用載入（`src/import_raw_runs.py`）、Agent 查詢 CLI（`src/archive_cli.py`）與端對端單元測試（`tests/test_r3_viewer_cli.py`）均已實作並驗證通過；隨時可用 `python3 -X utf8 src/server.py --data-root pilot_data` 啟動本機閱讀器（預設 `http://127.0.0.1:8765/`）。
+- **R3 通過**：薄後端（`src/server.py`、`src/storage.py`）、瀏覽器動態疊層輕量殼（`src/web/`：單頁點擊切換／左右並排對照、中文層疊／原圖固定寬度雙態切換、頂部右側檔案資訊圖示開關、底部置中翻頁列、像素框自適應字級與 `A−/A+`、FTS5 中英文檢索、Finder 風格目錄樹由資料夾標籤 `parent_id` 父子樹直接驅動、右欄檔案位置＋雙類唯讀／`⋯` 切換編輯標籤卡）、`docs_md/` 匯出（`src/export_md.py`）、底稿零費用載入（`src/import_raw_runs.py`）、Agent 查詢 CLI（`src/archive_cli.py`）與端對端單元測試（`tests/test_r3_viewer_cli.py`）均已實作並驗證通過；隨時可用 `python3 -X utf8 src/server.py --data-root pilot_data` 啟動本機閱讀器（預設 `http://127.0.0.1:8765/`）。
 
 ## 未完成／下一步
 
@@ -38,7 +38,7 @@
 ## 專案驗證與期望快照
 
 - **驗證指令**：`python3 -X utf8 tools/verify_state.py`（有 `python` 可用 `python`）
-- 交棒提交的驗證（`handoff` 自動填，不手寫）：macOS 2026-12-19 20:57（+08）：tools/verify_state.py exit=1（未驗證——1 項沒驗到（verify_state），沒驗到不等於通過）；tools/check_system.py --staged 通過
+- 交棒提交的驗證（`handoff` 自動填，不手寫）：macOS 2026-12-19 21:09（+08）：tools/verify_state.py exit=1（未驗證——1 項沒驗到（verify_state），沒驗到不等於通過）；tools/check_system.py --staged 通過
 - 期望快照：`tools/verify_state.py` 尚未配置檢查項，輸出 `NOT_CONFIGURED`（exit 1，待 R4 補齊）；`python3 -X utf8 tools/check_system.py` 應為 `判定：通過`（exit 0）；`python3 -X utf8 -m unittest discover -s tests -v` 應為 `OK`（exit 0）。
 
 ## 懸置事項（AI 勿自行處理）

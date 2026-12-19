@@ -20,7 +20,7 @@
     selectedBlockId: null,
     hoveredBlockId: null,
     viewMode: "single", // "single" | "side"
-    overlayMode: "zh", // "zh" | "box" | "orig"
+    overlayMode: "zh", // "zh" | "orig"
     zoom: "fit", // "fit" | number (e.g. 1.0, 1.25)
     fontScale: 1.0, // 使用者微調覆蓋中文字級倍率
     curatedTagEditMode: false, // 正式標籤平常唯讀，點「⋯」才進入編輯
@@ -38,7 +38,6 @@
     prevPageBtn: document.getElementById("prevPageBtn"),
     nextPageBtn: document.getElementById("nextPageBtn"),
     pageSelect: document.getElementById("pageSelect"),
-    docHeaderMeta: document.getElementById("docHeaderMeta"),
     viewModeBtn: document.getElementById("viewModeBtn"),
     overlayModeBtn: document.getElementById("overlayModeBtn"),
     fontDownBtn: document.getElementById("fontDownBtn"),
@@ -597,14 +596,11 @@
     els.pageSelect.innerHTML = "";
     state.currentDoc.pages.forEach((p, idx) => {
       const opt = document.createElement("option");
-      const fname = p.media_rel_path.split("/").pop();
       opt.value = String(idx);
-      opt.textContent = `第 ${p.page_index}/${state.currentDoc.pages.length} 頁 (${fname})`;
+      opt.textContent = `第 ${p.page_index}/${state.currentDoc.pages.length} 頁`;
       if (idx === state.currentPageIndex) opt.selected = true;
       els.pageSelect.appendChild(opt);
     });
-    els.docHeaderMeta.textContent = state.currentDoc.title;
-    els.docHeaderMeta.title = state.currentDoc.source_rel_path;
   }
 
   async function loadCurrentPage() {
@@ -643,10 +639,8 @@
     } else {
       const modeBadge =
         state.overlayMode === "zh"
-          ? '<span class="badge zh">中文動態疊層</span>'
-          : state.overlayMode === "box"
-          ? '<span class="badge en">透明框線</span>'
-          : '<span class="badge en">原始英文原圖</span>';
+          ? '<span class="badge zh">中文層疊</span>'
+          : '<span class="badge en">原圖</span>';
       head.innerHTML = `${modeBadge}<span>點擊空白處或按空白鍵切換原圖／中文</span>`;
     }
     pane.appendChild(head);
@@ -768,11 +762,7 @@
 
     els.viewModeBtn.textContent = state.viewMode === "side" ? "視圖：左右對照" : "視圖：單頁切換";
     els.overlayModeBtn.textContent =
-      state.overlayMode === "zh"
-        ? "疊層：中文覆蓋"
-        : state.overlayMode === "box"
-        ? "疊層：透明框線"
-        : "疊層：英文原圖";
+      state.overlayMode === "zh" ? "中文層疊" : "原圖";
     els.overlayModeBtn.disabled = state.viewMode === "side";
     els.zoomLabel.textContent = state.zoom === "fit" ? "適高" : `${Math.round(state.zoom * 100)}%`;
     els.fontScaleLabel.textContent = `字${Math.round(state.fontScale * 100)}%`;
@@ -1242,7 +1232,7 @@
   };
 
   els.overlayModeBtn.onclick = () => {
-    state.overlayMode = state.overlayMode === "zh" ? "box" : state.overlayMode === "box" ? "orig" : "zh";
+    state.overlayMode = state.overlayMode === "zh" ? "orig" : "zh";
     renderStage();
   };
 
@@ -1274,6 +1264,7 @@
 
   els.toggleInspectorBtn.onclick = () => {
     els.inspector.classList.toggle("collapsed");
+    els.toggleInspectorBtn.classList.toggle("active", !els.inspector.classList.contains("collapsed"));
   };
 
   window.addEventListener("keydown", (e) => {

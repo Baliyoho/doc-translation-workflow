@@ -34,14 +34,8 @@
   <main class="workspace">
     <header class="toolbar">
       <div class="toolbar-group">
-        <button id="prevPageBtn" type="button" title="上一頁 (←)">← 上一頁</button>
-        <select id="pageSelect" class="page-select" aria-label="切換頁碼"></select>
-        <button id="nextPageBtn" type="button" title="下一頁 (→)">下一頁 →</button>
-        <span id="docHeaderMeta" class="doc-header-meta"></span>
-      </div>
-      <div class="toolbar-group">
         <button id="viewModeBtn" type="button" title="切換單頁／左右對照 (V)">視圖：單頁切換</button>
-        <button id="overlayModeBtn" class="primary" type="button" title="切換中文疊層／透明框線／原圖 (空白鍵)">疊層：中文覆蓋</button>
+        <button id="overlayModeBtn" class="primary" type="button" title="切換中文層疊／原圖 (空白鍵)">中文層疊</button>
         <div class="zoom-controls" title="調整覆蓋中文字級">
           <button id="fontDownBtn" type="button" title="縮小覆蓋字級">A−</button>
           <span id="fontScaleLabel" class="zoom-label">字100%</span>
@@ -53,11 +47,23 @@
           <span id="zoomLabel" class="zoom-label">適高</span>
           <button id="zoomInBtn" type="button" title="放大">+</button>
         </div>
-        <button id="toggleInspectorBtn" type="button" title="展開或收合右側檔案資訊">檔案資訊</button>
       </div>
+      <button id="toggleInspectorBtn" class="icon-btn active" type="button" title="展開或收合右側檔案資訊" aria-label="檔案資訊">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <line x1="12" y1="16" x2="12" y2="12"></line>
+          <line x1="12" y1="8" x2="12.01" y2="8"></line>
+        </svg>
+      </button>
     </header>
 
     <div id="stage" class="stage mode-single"></div>
+
+    <footer class="page-bar">
+      <button id="prevPageBtn" type="button" title="上一頁 (←)">← 上一頁</button>
+      <select id="pageSelect" class="page-select" aria-label="切換頁碼"></select>
+      <button id="nextPageBtn" type="button" title="下一頁 (→)">下一頁 →</button>
+    </footer>
   </main>
 
   <aside id="inspector" class="inspector">
