@@ -24,4 +24,8 @@
 
 ## 專案名詞
 
-尚未定義專案專用名詞（待標準化流程設計定案後補入）。
+- **動態疊層渲染（Dynamic Overlay Rendering）**：不修改或另存合成圖檔，而是在瀏覽器前端依資料庫座標即時於原圖上繪製中文覆蓋層的顯示方式。
+- **邊界座標（Bounding Box / `bbox`）**：文字區塊在轉正後頁面中的矩形位置，採 0–1000 歸一化座標 `[ymin, xmin, ymax, xmax]` 記錄。
+- **邏輯文件（Document）**：本系統閱讀、檢索與資料管理的最小單位（可對應一個單檔資料夾，或年度資料夾內依日期前綴拆出的一期報告）；其下包含多張 `pages`。
+- **原始底稿（Raw Run JSON / `raw_runs/`）**：流水線呼叫 OCR 或 VLM 時原樣保存的不可變 JSON 回應檔，用於冷備份與零 API 成本重建資料庫。
+- **標準資料包（Archive Bundle / `DATA_ROOT`）**：包含 `media/`、`cache/`、`raw_runs/`、`db/archive.sqlite` 且全採相對路徑的自包含資料目錄，可在本機與 NAS 間無痛搬遷。

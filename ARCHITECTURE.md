@@ -18,6 +18,7 @@
 | 某條現行規則或設定為什麼這樣定 | [docs/rationale.md](docs/rationale.md) |
 | 什麼時候、誰、決定了什麼 | [docs/history.md](docs/history.md) |
 | 某個名詞在這裡是什麼意思 | [docs/glossary.md](docs/glossary.md) |
+| 標準化文檔翻譯工作流的現行架構與資料規格 | [docs/workflow-design.md](docs/workflow-design.md)（權威版） |
 | 新內容該寫進哪份、每份文件怎麼寫 | [docs/doc-guide.md](docs/doc-guide.md) |
 | 接棒、交棒與同步的逐步程序 | [.bootstrap/handoff/SKILL.md](.bootstrap/handoff/SKILL.md) |
 | 整理專案結構與文件的自檢報告（不查交接） | 目前無進行中的檢查。使用者說「自檢」或「覆核」時照 [.bootstrap/self-check/SKILL.md](.bootstrap/self-check/SKILL.md) 執行，報告放 `docs/check/` |
@@ -76,7 +77,7 @@
 
 ## 資料流
 
-尚未定案。規劃方向為：英文歷史檔案 → OCR → 中文翻譯 → 標準化成品與儲存 → 圖形介面閱讀（具體格式與儲存路徑待討論定案）。
+`source/`（唯讀原圖）→ 入庫掃描（方案 3-2 切分邏輯文件＋上層資料夾轉 tags）→ 前處理與抓位置（自動轉正、`cache/` WebP 閱讀圖、`bbox` 座標）→ 英文 OCR ＋ 歷史語境中文翻譯（原始回應落 `raw_runs/` JSON 底稿）→ 寫入 `db/archive.sqlite`（含 FTS5 中英文全文索引）→ 薄後端 Web 服務 ＋ 瀏覽器輕量殼動態疊層閱讀（細節見 [docs/workflow-design.md](docs/workflow-design.md)）。
 
 ## 不在 Git 的東西
 

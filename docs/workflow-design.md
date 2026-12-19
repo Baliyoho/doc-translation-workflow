@@ -1,0 +1,69 @@
+# 標準化文檔翻譯工作流設計（Workflow Design）
+
+> 最後更新：2026-12-19（初版定案，對應 R1）
+
+本檔記載本專案現行定案的系統設計規格（現況）；各決策的裁定經過與被否決選項見 [docs/history.md](history.md)，專案名詞對照見 [docs/glossary.md](glossary.md)。
+
+## 1. 輕量殼與動態疊層閱讀（Thin Viewer Shell & Dynamic Overlay）
+
+- **渲染模式**：採 **動態疊層渲染（Dynamic Overlay Rendering）**，不預先合成第二份覆蓋後圖檔（避免 10 GB 體積翻倍與無法選字複製）。
+- **主畫面雙模式**：同一套資料同時支援兩種視圖切換：
+  1. **點擊切換模式（Toggle Overlay）**：預設顯示原始英文頁面，點擊或快捷鍵即時將對應區塊覆蓋為中文。
+  2. **左右對照模式（Side-by-Side）**：一側顯示覆蓋中文的頁面，另一側顯示原始英文頁面。
+- **首版導覽功能**：僅實作 **標籤／目錄瀏覽** 與 **中英文全文檢索**（命中結果直接跳轉至對應頁面並高亮該文字區塊）；其餘功能（如按需匯出合成圖／PDF、備用純文表格檢視）列為後續擴充。
+- **運作環境**：極輕量薄後端 Web 服務（查 SQLite＋提供靜態圖檔）搭配瀏覽器前端，本機與自有 NAS Docker 容器共用同一套程式。
+
+## 2. 資料模型與檢索設計（SQLite + FTS5 + Raw JSON）
+
+採雙層儲存原則：**AI 每次辨識／翻譯的原始回應先不可變地落地為純文字 JSON（`raw_runs/`），再寫入單檔 SQLite（`db/archive.sqlite`）**；日後調整 schema 或分詞策略時，可由 `raw_runs/` 零 API 成本重建資料庫。
+
+### 核心實體層級
+
+1. **`documents`（邏輯文件，最小管理與閱讀單位）**
+   - 欄位：`id`、`title`、`collection`（資料集批次）、`source_rel_path`（原路徑溯源）、`group_key`（前綴分組鍵）、`page_count`、`metadata_json`（預留擴充欄，供待定的年代／RG-BOX 檔號／校對星標等欄位使用）、`created_at`、`updated_at`。
+2. **`tags` 與 `document_tags`（多對多標籤／屬性）**
+   - 入庫時將文件上層資料夾名稱自動轉為標籤（取代僵硬的資料夾樹表）；瀏覽介面可依標籤篩選，亦可視需要從 `source_rel_path` 或標籤展開虛擬樹。
+3. **`pages`（文件內各頁，流水線原子處理與斷點續跑單位）**
+   - 欄位：`id`、`document_id`、`page_index`、`media_rel_path`（相對於 `DATA_ROOT/media/`）、`cache_rel_path`（已轉正 WebP 閱讀圖相對路徑）、`sha256`、`width`、`height`、`rotation`（`0 / 90 / 180 / 270`）、`duplicate_flag`、`ocr_status`、`translate_status`、`model_name`、`prompt_version`、`error_message`、`updated_at`。
+4. **`blocks` 與 `blocks_fts`（文字區塊與中英文對照檢索）**
+   - `blocks`：`id`、`page_id`、`reading_order`、`block_type`（`heading / paragraph / table / footnote / header / stamp / margin_note`）、歸一化座標 `[ymin, xmin, ymax, xmax]`（0–1000，對應轉正後頁面座標系）、`text_en`、`text_zh`、`text_zh_edited`（人工修訂獨立欄位，避免重跑模型覆蓋人工校對）、`confidence`。
+   - `blocks_fts`：SQLite FTS5 全文檢索表，以支援 2 字以上中文與英文精準檢索並反查 `document_id / page_id / block_id`。
+5. **`glossary`（歷史專有名詞對照表）**
+   - 存放英文原文／威妥瑪拼音／縮寫對應之標準繁體中文譯名（如 `CUSA → 美援運用委員會`、`K. T. Li → 李國鼎`、`Kung Lung Pao → 公論報`），於翻譯階段注入上下文。
+
+## 3. 入庫切分與原檔保護（方案 3-2）
+
+- **`source/` 嚴格唯讀**：絕不移動、改名或修改原始檔案；所有切分、排序與標籤整理僅寫入資料庫。
+- **文件切分規則（方案 3-2）**：
+  - 預設每個含圖檔的末層資料夾對應 1 份 `Document`，父層資料夾名稱自動轉為初始 `tags`。
+  - 若同一個末層資料夾內出現 2 組以上明確的日期前綴（如 `0120-1.jpg`、`19610522-1.jpg`），自動依前綴拆成多份獨立 `Document` 並繼承父層 `tags`；同資料夾內混雜無日期前綴的檔案歸入「未分組（unprefixed）」。此分組規則設計為可開關選項，以利套用至不同資料集。
+- **排序與異常標記**：統一忽略副檔名大小寫（`.jpg`／`.JPG`），採自然排序（Natural Sort）；偵測到 ` (2)` 等疑似重複檔名時於 `pages.duplicate_flag` 標記提醒，不自動刪檔。
+
+## 4. 三階段流水線與實測策略（待 74 頁實測拍板模型）
+
+基於 `source/` 抽樣評估，將每頁處理拆分為職責分離的三階段：
+
+1. **階段一：前處理與抓位置（Orientation & Layout / BBox）**
+   - 解決約 32% 橫拍／90° 旋轉頁與雙頁四欄版面問題，輸出轉正角度、`cache/` 輕量 WebP 閱讀圖與精準文字區塊座標。
+   - 實測比較：本機 macOS Vision（免費、像素級座標，路線 **4-C**）vs Gemini VLM 直接輸出 `box_2d`（路線 **4-B**）。
+2. **階段二：英文文字辨識（OCR）**
+   - 多數為清晰英文打字機字體，門檻較低；預計以本機初辨或低價檔位模型為主，僅對藍紙油印暈墨、印章壓字等低信心頁面自動升級高階 VLM。
+3. **階段三：歷史語境中文翻譯（Translation）**
+   - 吃重 1950–1960 年代冷戰台美史威妥瑪拼音人名、報刊與機構縮寫知識，將主要預算集中於**純文字輸入（不含圖片 token）＋ 中高階 Gemini 模型 ＋ `glossary` 專有名詞表 ＋ Batch API 5 折**。
+- **API 接通首選**：Google AI Studio（`google-genai` SDK，`GEMINI_API_KEY` 置於本機 `.env`），相容個人 Google AI Pro／Ultra 每月贈送 API 額度與 Batch 5 折。
+
+## 5. 標準資料包與儲存佈局（Archive Bundle / `DATA_ROOT`）
+
+採 **方案 5-C（先本機標準化跑通 → 後續無痛搬遷至自有 NAS Docker 5-A，並預留雲端 R2／S3 5-B 介面）**，單人使用為主：
+
+```text
+<DATA_ROOT>/
+├── media/          # 唯讀原始圖檔（資料庫一律存相對路徑）
+├── cache/          # 已轉正輕量 WebP 閱讀圖（長邊 ~1800px，可隨時刪除重建）
+├── raw_runs/       # 每頁 OCR／翻譯原始 JSON 底稿（唯增不改，可零成本重建 DB）
+└── db/
+    └── archive.sqlite
+```
+
+- 備份策略：大體積唯讀原圖（~10 GB）走本地／NAS 磁碟備份；高價值小體積資料（`db/` ＋ `raw_runs/`，合計 ~100 MB）可定期同步雲端異地備份。
+- 媒體讀取層抽象為 `MediaStorage` 介面（預設本機／NAS 檔案系統，日後可擴充物件儲存網址前綴）。
