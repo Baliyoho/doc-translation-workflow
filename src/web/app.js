@@ -21,6 +21,8 @@
     overlayMode: "zh", // "zh" | "box" | "orig"
     zoom: "fit", // "fit" | number (e.g. 1.0, 1.25)
     fontScale: 1.0, // 使用者微調覆蓋中文字級倍率
+    curatedTagEditMode: false, // 正式標籤平常唯讀，點「⋯」才進入編輯
+    folderTagEditMode: false, // 資料夾標籤平常唯讀，點「⋯」才進入編輯
   };
 
   const els = {
@@ -303,8 +305,8 @@
       els.tagCloud.appendChild(grp);
     };
 
-    buildGroup("正式歸類標籤", state.curatedTags, "curated");
-    buildGroup("原資料夾標籤", state.folderTags, "folder");
+    buildGroup("正式標籤", state.curatedTags, "curated");
+    buildGroup("資料夾標籤", state.folderTags, "folder");
   }
 
   function renderSidebarList() {
@@ -385,6 +387,8 @@
   async function openDocument(docId, pageIdx = 0, selectBlockId = null) {
     if (!state.currentDoc || state.currentDoc.id !== docId) {
       state.currentDoc = await api(`/api/documents/${docId}`);
+      state.curatedTagEditMode = false;
+      state.folderTagEditMode = false;
     }
     const maxIdx = Math.max(0, state.currentDoc.pages.length - 1);
     state.currentPageIndex = Math.max(0, Math.min(pageIdx, maxIdx));
@@ -596,7 +600,8 @@
     const removedCurated = doc.tags.filter((t) => t.kind === "curated" && t.removed);
     const activeFolder = doc.tags.filter((t) => t.kind === "folder" && !t.removed);
     const removedFolder = doc.tags.filter((t) => t.kind === "folder" && t.removed);
-    const curatedNameSet = new Set(activeCurated.map((t) => t.name));
+    const editingCurated = state.curatedTagEditMode;
+    const editingFolder = state.folderTagEditMode;
 
     els.inspBody.innerHTML = `
       <div class="card">
@@ -607,7 +612,10 @@
       </div>
 
       <div class="card">
-        <div class="card-head"><span>正式歸類標籤</span></div>
+        <div class="card-head">
+          <span>正式標籤</span>
+          <button id="toggleCuratedEditBtn" class="icon-dots-btn${editingCurated ? " active" : ""}" type="button" title="${editingCurated ? "結束編輯" : "編輯正式標籤"}">${editingCurated ? "完成" : "⋯"}</button>
+        </div>
         <div>
           ${
             activeCurated.length
@@ -616,27 +624,34 @@
                     (t) => `
                 <div class="tag-row">
                   <div class="tag-row-left">
-                    <span class="pill src-manual">正式</span>
                     <span>${esc(t.name)}</span>
                   </div>
-                  <div class="tag-row-actions">
-                    <button class="small danger" data-rm-tag="${esc(t.name)}" data-rm-kind="curated" type="button">移除</button>
-                  </div>
+                  ${
+                    editingCurated
+                      ? `<div class="tag-row-actions">
+                           <button class="small danger" data-rm-tag="${esc(t.name)}" data-rm-kind="curated" type="button">移除</button>
+                         </div>`
+                      : ""
+                  }
                 </div>`
                   )
                   .join("")
-              : '<div class="muted">尚未指定正式歸類標籤</div>'
+              : '<div class="muted">尚未指定正式標籤</div>'
           }
         </div>
-        <form id="addCuratedForm" class="inline-form">
-          <input id="newCuratedInput" type="text" placeholder="新增正式歸類標籤…" list="curatedTagsDatalist" required />
-          <datalist id="curatedTagsDatalist">
-            ${state.curatedTags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
-          </datalist>
-          <button class="primary" type="submit">新增</button>
-        </form>
         ${
-          removedCurated.length
+          editingCurated
+            ? `<form id="addCuratedForm" class="inline-form">
+                 <input id="newCuratedInput" type="text" placeholder="新增正式標籤…" list="curatedTagsDatalist" required />
+                 <datalist id="curatedTagsDatalist">
+                   ${state.curatedTags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
+                 </datalist>
+                 <button class="primary" type="submit">新增</button>
+               </form>`
+            : ""
+        }
+        ${
+          editingCurated && removedCurated.length
             ? `<div style="margin-top:8px;">
                  <div class="muted" style="font-size:11px;margin-bottom:4px;">已移除的正式標籤（點選可復原）：</div>
                  ${removedCurated
@@ -648,18 +663,25 @@
                </div>`
             : ""
         }
-        <details class="collapse-box">
-          <summary>全域改名／合併正式歸類標籤</summary>
-          <form id="renameTagForm" class="inline-form" style="flex-direction:column;margin-top:8px;">
-            <input id="renameOldInput" type="text" placeholder="原正式標籤名稱…" list="curatedTagsDatalist" required />
-            <input id="renameNewInput" type="text" placeholder="新名稱（已存在則合併）…" required />
-            <button type="submit">套用改名／合併</button>
-          </form>
-        </details>
+        ${
+          editingCurated
+            ? `<details class="collapse-box">
+                 <summary>全域改名／合併正式標籤</summary>
+                 <form id="renameTagForm" class="inline-form" style="flex-direction:column;margin-top:8px;">
+                   <input id="renameOldInput" type="text" placeholder="原正式標籤名稱…" list="curatedTagsDatalist" required />
+                   <input id="renameNewInput" type="text" placeholder="新名稱（已存在則合併）…" required />
+                   <button type="submit">套用改名／合併</button>
+                 </form>
+               </details>`
+            : ""
+        }
       </div>
 
       <div class="card">
-        <div class="card-head"><span>原資料夾標籤</span></div>
+        <div class="card-head">
+          <span>資料夾標籤</span>
+          <button id="toggleFolderEditBtn" class="icon-dots-btn${editingFolder ? " active" : ""}" type="button" title="${editingFolder ? "結束編輯" : "編輯資料夾標籤"}">${editingFolder ? "完成" : "⋯"}</button>
+        </div>
         <div>
           ${
             activeFolder.length
@@ -668,27 +690,36 @@
                     (t) => `
                 <div class="tag-row">
                   <div class="tag-row-left">
-                    <span class="pill src-folder">資料夾</span>
                     <span>${esc(t.name)}</span>
                   </div>
-                  <div class="tag-row-actions">
-                    ${
-                      curatedNameSet.has(t.name)
-                        ? ""
-                        : `<button class="small" data-promote-tag="${esc(t.name)}" type="button" title="複製為正式歸類標籤">＋正式</button>`
-                    }
-                    <button class="small danger" data-rm-tag="${esc(t.name)}" data-rm-kind="folder" type="button">隱藏</button>
-                  </div>
+                  ${
+                    editingFolder
+                      ? `<div class="tag-row-actions">
+                           <button class="small danger" data-rm-tag="${esc(t.name)}" data-rm-kind="folder" type="button">移除</button>
+                         </div>`
+                      : ""
+                  }
                 </div>`
                   )
                   .join("")
-              : '<div class="muted">無原資料夾標籤</div>'
+              : '<div class="muted">無資料夾標籤</div>'
           }
         </div>
         ${
-          removedFolder.length
+          editingFolder
+            ? `<form id="addFolderForm" class="inline-form">
+                 <input id="newFolderInput" type="text" placeholder="新增資料夾標籤…" list="folderTagsDatalist" required />
+                 <datalist id="folderTagsDatalist">
+                   ${state.folderTags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
+                 </datalist>
+                 <button class="primary" type="submit">新增</button>
+               </form>`
+            : ""
+        }
+        ${
+          editingFolder && removedFolder.length
             ? `<div style="margin-top:8px;">
-                 <div class="muted" style="font-size:11px;margin-bottom:4px;">已隱藏的原資料夾標籤（重掃不會還原）：</div>
+                 <div class="muted" style="font-size:11px;margin-bottom:4px;">已移除的資料夾標籤（重掃不會還原，點選可復原）：</div>
                  ${removedFolder
                    .map(
                      (t) =>
@@ -698,34 +729,26 @@
                </div>`
             : ""
         }
-        <div class="row-actions">
-          <button id="exportMdBtn" class="small" type="button">重建 docs_md/</button>
-        </div>
       </div>
     `;
 
-    document.getElementById("addCuratedForm").onsubmit = async (e) => {
-      e.preventDefault();
-      const inp = document.getElementById("newCuratedInput");
-      const name = inp.value.trim();
-      if (!name) return;
-      try {
-        await api(`/api/documents/${doc.id}/tags`, {
-          method: "POST",
-          body: JSON.stringify({ name, kind: "curated" }),
-        });
-        state.currentDoc = await api(`/api/documents/${doc.id}`);
-        await refreshTagsAndDocs();
-        renderInspector();
-        showToast(`已新增正式歸類標籤「${name}」`);
-      } catch (err) {
-        showToast(`失敗：${err.message}`);
-      }
+    document.getElementById("toggleCuratedEditBtn").onclick = () => {
+      state.curatedTagEditMode = !state.curatedTagEditMode;
+      renderInspector();
     };
 
-    els.inspBody.querySelectorAll("[data-promote-tag]").forEach((btn) => {
-      btn.onclick = async () => {
-        const name = btn.dataset.promoteTag;
+    document.getElementById("toggleFolderEditBtn").onclick = () => {
+      state.folderTagEditMode = !state.folderTagEditMode;
+      renderInspector();
+    };
+
+    const addCuratedForm = document.getElementById("addCuratedForm");
+    if (addCuratedForm) {
+      addCuratedForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const inp = document.getElementById("newCuratedInput");
+        const name = inp.value.trim();
+        if (!name) return;
         try {
           await api(`/api/documents/${doc.id}/tags`, {
             method: "POST",
@@ -734,12 +757,34 @@
           state.currentDoc = await api(`/api/documents/${doc.id}`);
           await refreshTagsAndDocs();
           renderInspector();
-          showToast(`已加入正式歸類標籤「${name}」`);
+          showToast(`已新增正式標籤「${name}」`);
         } catch (err) {
           showToast(`失敗：${err.message}`);
         }
       };
-    });
+    }
+
+    const addFolderForm = document.getElementById("addFolderForm");
+    if (addFolderForm) {
+      addFolderForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const inp = document.getElementById("newFolderInput");
+        const name = inp.value.trim();
+        if (!name) return;
+        try {
+          await api(`/api/documents/${doc.id}/tags`, {
+            method: "POST",
+            body: JSON.stringify({ name, kind: "folder" }),
+          });
+          state.currentDoc = await api(`/api/documents/${doc.id}`);
+          await refreshTagsAndDocs();
+          renderInspector();
+          showToast(`已新增資料夾標籤「${name}」`);
+        } catch (err) {
+          showToast(`失敗：${err.message}`);
+        }
+      };
+    }
 
     els.inspBody.querySelectorAll("[data-rm-tag]").forEach((btn) => {
       btn.onclick = async () => {
@@ -753,7 +798,7 @@
           state.currentDoc = await api(`/api/documents/${doc.id}`);
           await refreshTagsAndDocs();
           renderInspector();
-          showToast(kind === "folder" ? `已隱藏原資料夾標籤「${name}」` : `已移除正式標籤「${name}」`);
+          showToast(kind === "folder" ? `已移除資料夾標籤「${name}」` : `已移除正式標籤「${name}」`);
         } catch (err) {
           showToast(`失敗：${err.message}`);
         }
@@ -779,33 +824,27 @@
       };
     });
 
-    document.getElementById("renameTagForm").onsubmit = async (e) => {
-      e.preventDefault();
-      const oldName = document.getElementById("renameOldInput").value.trim();
-      const newName = document.getElementById("renameNewInput").value.trim();
-      if (!oldName || !newName) return;
-      try {
-        await api("/api/tags/rename", {
-          method: "POST",
-          body: JSON.stringify({ old_name: oldName, new_name: newName, kind: "curated" }),
-        });
-        state.currentDoc = await api(`/api/documents/${doc.id}`);
-        await refreshTagsAndDocs();
-        renderInspector();
-        showToast(`已完成正式標籤改名／合併：${oldName} → ${newName}`);
-      } catch (err) {
-        showToast(`失敗：${err.message}`);
-      }
-    };
-
-    document.getElementById("exportMdBtn").onclick = async () => {
-      try {
-        const res = await api("/api/export-md", { method: "POST", body: "{}" });
-        showToast(`已重建 docs_md（${res.result.written_documents} 份文件）`);
-      } catch (err) {
-        showToast(`失敗：${err.message}`);
-      }
-    };
+    const renameTagForm = document.getElementById("renameTagForm");
+    if (renameTagForm) {
+      renameTagForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const oldName = document.getElementById("renameOldInput").value.trim();
+        const newName = document.getElementById("renameNewInput").value.trim();
+        if (!oldName || !newName) return;
+        try {
+          await api("/api/tags/rename", {
+            method: "POST",
+            body: JSON.stringify({ old_name: oldName, new_name: newName, kind: "curated" }),
+          });
+          state.currentDoc = await api(`/api/documents/${doc.id}`);
+          await refreshTagsAndDocs();
+          renderInspector();
+          showToast(`已完成正式標籤改名／合併：${oldName} → ${newName}`);
+        } catch (err) {
+          showToast(`失敗：${err.message}`);
+        }
+      };
+    }
   }
 
   let searchTimer = null;

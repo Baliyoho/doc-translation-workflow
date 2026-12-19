@@ -641,6 +641,31 @@ mark {
   font-size: 11px;
   color: #cbd5e1;
   margin-right: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.icon-dots-btn {
+  padding: 2px 7px;
+  font-size: 14px;
+  line-height: 1;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.icon-dots-btn:hover {
+  background: #232937;
+  border-color: #363e4f;
+  color: var(--text);
+}
+
+.icon-dots-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #dbeafe;
+  font-size: 11px;
+  padding: 3px 8px;
 }
 
 .pill.src-manual {
