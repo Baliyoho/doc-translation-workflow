@@ -9,6 +9,8 @@
     documents: [],
     activeTag: null, // { name: string, kind: "curated" | "folder" } | null
     navMode: "tags", // "tags" | "tree"
+    expandedTreePaths: new Set(), // 目錄樹展開中的資料夾路徑
+    treeInitialized: false,
     searchQuery: "",
     searchLang: "all",
     searchHits: [],
@@ -346,29 +348,149 @@
     }
 
     if (state.navMode === "tree") {
-      const groups = new Map();
-      for (const d of filtered) {
-        const parts = d.source_rel_path.split("/");
-        const folderKey = parts.length > 1 ? parts.slice(0, -1).join(" / ") : d.collection;
-        if (!groups.has(folderKey)) groups.set(folderKey, []);
-        groups.get(folderKey).push(d);
-      }
-      for (const [folder, docs] of groups.entries()) {
-        const box = document.createElement("div");
-        box.className = "tree-folder";
-        const head = document.createElement("div");
-        head.className = "tree-folder-head";
-        head.textContent = `${folder} (${docs.length})`;
-        box.appendChild(head);
-        for (const d of docs) box.appendChild(buildDocItem(d));
-        els.sidebarList.appendChild(box);
-      }
+      renderDirectoryTree(filtered);
       return;
     }
 
     for (const d of filtered) {
       els.sidebarList.appendChild(buildDocItem(d));
     }
+  }
+
+  const ICON_CHEVRON =
+    '<svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M3.2 2L6.8 5L3.2 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const ICON_FOLDER =
+    '<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M1.5 4.2C1.5 3.26 2.26 2.5 3.2 2.5H6.1L7.4 4H12.8C13.74 4 14.5 4.76 14.5 5.7V11.8C14.5 12.74 13.74 13.5 12.8 13.5H3.2C2.26 13.5 1.5 12.74 1.5 11.8V4.2Z" fill="#56b4f9"/></svg>';
+  const ICON_DOC =
+    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3.5 1.8C3.5 1.36 3.86 1 4.3 1H9.6L12.5 3.9V14.2C12.5 14.64 12.14 15 11.7 15H4.3C3.86 15 3.5 14.64 3.5 14.2V1.8Z" fill="#e2e8f0"/><path d="M9.5 1V4H12.5" fill="#94a3b8"/><path d="M5.5 7H10.5M5.5 9.5H10.5M5.5 12H8.5" stroke="#64748b" stroke-width="1.1" stroke-linecap="round"/></svg>';
+
+  function naturalCmp(a, b) {
+    return a.localeCompare(b, "zh-Hant", { numeric: true, sensitivity: "base" });
+  }
+
+  function buildFolderTree(docs) {
+    const root = { name: "", path: "", folders: new Map(), docs: [] };
+    const allFolderPaths = [];
+
+    for (const d of docs) {
+      const parts = (d.source_rel_path || "").split("/").filter(Boolean);
+      const isSplit = Boolean(d.group_key);
+      const folderParts = isSplit ? parts : parts.slice(0, -1);
+      const leafLabel = isSplit
+        ? d.group_key === "__unprefixed__"
+          ? "未分組"
+          : d.group_key
+        : parts[parts.length - 1] || d.title;
+
+      let node = root;
+      let acc = "";
+      for (const seg of folderParts) {
+        acc = acc ? `${acc}/${seg}` : seg;
+        if (!node.folders.has(seg)) {
+          node.folders.set(seg, { name: seg, path: acc, folders: new Map(), docs: [] });
+          allFolderPaths.push(acc);
+        }
+        node = node.folders.get(seg);
+      }
+      node.docs.push({ doc: d, label: leafLabel });
+    }
+
+    return { root, allFolderPaths };
+  }
+
+  function expandAncestorsForDoc(doc) {
+    if (!doc) return;
+    const parts = (doc.source_rel_path || "").split("/").filter(Boolean);
+    const folderParts = doc.group_key ? parts : parts.slice(0, -1);
+    let acc = "";
+    for (const seg of folderParts) {
+      acc = acc ? `${acc}/${seg}` : seg;
+      state.expandedTreePaths.add(acc);
+    }
+  }
+
+  function renderDirectoryTree(docs) {
+    const { root, allFolderPaths } = buildFolderTree(docs);
+
+    if (!state.treeInitialized) {
+      // 預設展開最上層資料夾與目前開啟文件的所有上層路徑
+      for (const child of root.folders.values()) {
+        state.expandedTreePaths.add(child.path);
+      }
+      expandAncestorsForDoc(state.currentDoc);
+      state.treeInitialized = true;
+    }
+
+    const bar = document.createElement("div");
+    bar.className = "tree-toolbar";
+    const expAllBtn = document.createElement("button");
+    expAllBtn.type = "button";
+    expAllBtn.textContent = "全部展開";
+    expAllBtn.onclick = () => {
+      for (const p of allFolderPaths) state.expandedTreePaths.add(p);
+      renderSidebarList();
+    };
+    const colAllBtn = document.createElement("button");
+    colAllBtn.type = "button";
+    colAllBtn.textContent = "全部收合";
+    colAllBtn.onclick = () => {
+      state.expandedTreePaths.clear();
+      renderSidebarList();
+    };
+    bar.appendChild(expAllBtn);
+    bar.appendChild(colAllBtn);
+    els.sidebarList.appendChild(bar);
+
+    const frag = document.createDocumentFragment();
+
+    function appendNode(node, depth) {
+      const sortedFolders = Array.from(node.folders.values()).sort((a, b) => naturalCmp(a.name, b.name));
+      for (const folder of sortedFolders) {
+        const isOpen = state.expandedTreePaths.has(folder.path);
+        const row = document.createElement("div");
+        row.className = "tree-row";
+        row.style.paddingLeft = `${6 + depth * 14}px`;
+        row.title = folder.path;
+        row.innerHTML = `
+          <span class="tree-chev${isOpen ? " open" : ""}">${ICON_CHEVRON}</span>
+          <span class="tree-icon">${ICON_FOLDER}</span>
+          <span class="tree-label">${esc(folder.name)}</span>
+        `;
+        row.onclick = () => {
+          if (state.expandedTreePaths.has(folder.path)) {
+            state.expandedTreePaths.delete(folder.path);
+          } else {
+            state.expandedTreePaths.add(folder.path);
+          }
+          renderSidebarList();
+        };
+        frag.appendChild(row);
+        if (isOpen) {
+          appendNode(folder, depth + 1);
+        }
+      }
+
+      const sortedDocs = [...node.docs].sort((a, b) => naturalCmp(a.label, b.label));
+      for (const entry of sortedDocs) {
+        const d = entry.doc;
+        const isActive = state.currentDoc && state.currentDoc.id === d.id;
+        const row = document.createElement("div");
+        row.className = "tree-row" + (isActive ? " active" : "");
+        row.style.paddingLeft = `${6 + depth * 14}px`;
+        row.title = `${d.title}（${d.page_count} 頁）`;
+        row.innerHTML = `
+          <span class="tree-chev empty">${ICON_CHEVRON}</span>
+          <span class="tree-icon">${ICON_DOC}</span>
+          <span class="tree-label">${esc(entry.label)}</span>
+          <span class="tree-meta">${d.page_count}頁</span>
+        `;
+        row.onclick = () => openDocument(d.id, 0, null);
+        frag.appendChild(row);
+      }
+    }
+
+    appendNode(root, 0);
+    els.sidebarList.appendChild(frag);
   }
 
   function buildDocItem(d) {
@@ -389,6 +511,7 @@
       state.currentDoc = await api(`/api/documents/${docId}`);
       state.curatedTagEditMode = false;
       state.folderTagEditMode = false;
+      expandAncestorsForDoc(state.currentDoc);
     }
     const maxIdx = Math.max(0, state.currentDoc.pages.length - 1);
     state.currentPageIndex = Math.max(0, Math.min(pageIdx, maxIdx));
