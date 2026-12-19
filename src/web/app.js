@@ -18,8 +18,7 @@
     viewMode: "single", // "single" | "side"
     overlayMode: "zh", // "zh" | "box" | "orig"
     zoom: "fit", // "fit" | number (e.g. 1.0, 1.25)
-    inspectorTab: "block", // "block" | "full" | "meta"
-    fullTextLang: "zh", // "zh" | "en" | "both"
+    fontScale: 1.0, // 使用者微調覆蓋中文字級倍率
   };
 
   const els = {
@@ -36,6 +35,9 @@
     docHeaderMeta: document.getElementById("docHeaderMeta"),
     viewModeBtn: document.getElementById("viewModeBtn"),
     overlayModeBtn: document.getElementById("overlayModeBtn"),
+    fontDownBtn: document.getElementById("fontDownBtn"),
+    fontUpBtn: document.getElementById("fontUpBtn"),
+    fontScaleLabel: document.getElementById("fontScaleLabel"),
     zoomFitBtn: document.getElementById("zoomFitBtn"),
     zoomOutBtn: document.getElementById("zoomOutBtn"),
     zoomInBtn: document.getElementById("zoomInBtn"),
@@ -43,7 +45,9 @@
     toggleInspectorBtn: document.getElementById("toggleInspectorBtn"),
     stage: document.getElementById("stage"),
     inspector: document.getElementById("inspector"),
+    inspHeader: document.getElementById("inspHeader"),
     inspBody: document.getElementById("inspBody"),
+    inspFooter: document.getElementById("inspFooter"),
     toast: document.getElementById("toast"),
   };
 
@@ -124,11 +128,77 @@
     return data;
   }
 
-  function autoFontSize(textLen, boxH, boxW, scaleFactor = 1) {
-    const area = Math.max(120, boxH * boxW);
-    const density = Math.sqrt(area / Math.max(8, textLen));
-    const base = Math.max(8.5, Math.min(14.5, density * 0.25));
-    return (base * scaleFactor).toFixed(1) + "px";
+  function effectiveCharLen(str) {
+    let units = 0;
+    for (const ch of str) {
+      units += /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1.0 : 0.56;
+    }
+    return Math.max(1, units);
+  }
+
+  function fitBoxFontSize(box, text, isTable, imgW, imgH, bbox) {
+    const [y1, x1, y2, x2] = bbox;
+    const pxW = Math.max(18, ((x2 - x1) / 1000) * imgW - 8);
+    const pxH = Math.max(14, ((y2 - y1) / 1000) * imgH - 3);
+    const userMult = state.fontScale;
+
+    if (isTable) {
+      const baseTbl = Math.max(10.5, Math.min(16, imgW * 0.017)) * userMult;
+      let sz = baseTbl;
+      box.style.fontSize = sz.toFixed(1) + "px";
+      for (let i = 0; i < 6 && box.scrollHeight > box.clientHeight + 3 && sz > 9; i++) {
+        sz = Math.max(9, sz * 0.92);
+        box.style.fontSize = sz.toFixed(1) + "px";
+      }
+      return;
+    }
+
+    const lines = String(text || "").split("\n").filter((l) => l.trim().length > 0);
+    const lineCount = Math.max(1, lines.length);
+    const totalUnits = lines.reduce((acc, l) => acc + effectiveCharLen(l), 0);
+    const maxLineUnits = Math.max(...lines.map((l) => effectiveCharLen(l)), 1);
+
+    // 依實際像素框面積與顯式行數估算貼近英文原稿的起始字級
+    const areaSz = Math.sqrt((pxW * pxH) / (totalUnits * 1.24)) * 1.08;
+    const heightCap = (pxH / (lineCount * 1.18)) * 0.98;
+    const singleLineCap = lineCount <= 2 ? (pxW / maxLineUnits) * 1.08 : Infinity;
+    const pageNormCap = Math.max(18, Math.min(34, imgW * 0.038));
+
+    let sz = Math.min(areaSz, heightCap, singleLineCap, pageNormCap) * userMult;
+    const minSz = Math.max(10, Math.min(13, imgW * 0.014)) * Math.min(1.15, userMult);
+    const maxSz = Math.max(20, imgW * 0.042) * userMult;
+    sz = Math.max(minSz, Math.min(maxSz, sz));
+
+    box.style.fontSize = sz.toFixed(1) + "px";
+
+    // 若使用者未主動放大超過 100%，用真實 DOM 測量微調確保段落不溢出且盡量填滿框體
+    if (userMult <= 1.05) {
+      let guard = 0;
+      while (box.scrollHeight > box.clientHeight + 2 && sz > 10 && guard < 12) {
+        sz *= 0.93;
+        box.style.fontSize = sz.toFixed(1) + "px";
+        guard++;
+      }
+    }
+  }
+
+  function refitOverlayFonts(wrap) {
+    const img = wrap.querySelector("img");
+    if (!img) return;
+    const imgW = img.clientWidth;
+    const imgH = img.clientHeight;
+    if (!imgW || !imgH) return;
+    wrap.querySelectorAll(".blk.filled").forEach((box) => {
+      const bbox = JSON.parse(box.dataset.bbox || "[0,0,0,0]");
+      const isTable = box.classList.contains("t-table");
+      fitBoxFontSize(box, box.dataset.rawZh || box.textContent || "", isTable, imgW, imgH, bbox);
+    });
+  }
+
+  let activeResizeObservers = [];
+  function clearResizeObservers() {
+    for (const ro of activeResizeObservers) ro.disconnect();
+    activeResizeObservers = [];
   }
 
   async function loadInitial() {
@@ -220,15 +290,12 @@
         const zhSnippet = (h.text_zh || "").slice(0, 110);
         const enSnippet = (h.text_en || "").slice(0, 90);
         div.innerHTML = `
-          <div class="search-hit-head">D${String(h.document_id).padStart(4, "0")} ${esc(h.doc_title)} · 第 ${h.page_index} 頁</div>
+          <div class="search-hit-head">${esc(h.doc_title)} · 第 ${h.page_index} 頁</div>
           ${zhSnippet ? `<div class="search-hit-body">${highlightText(zhSnippet, state.searchQuery)}</div>` : ""}
           ${enSnippet ? `<div class="search-hit-en">${highlightText(enSnippet, state.searchQuery)}</div>` : ""}
         `;
         div.onclick = async () => {
           await openDocument(h.document_id, h.page_index - 1, h.block_id);
-          state.inspectorTab = "block";
-          syncInspectorTabs();
-          renderInspector();
         };
         els.sidebarList.appendChild(div);
       }
@@ -277,7 +344,7 @@
     div.className = "doc-item" + (isActive ? " active" : "");
     const tagPreview = d.tags.slice(0, 2).map((t) => t.name).join(" · ");
     div.innerHTML = `
-      <div class="doc-item-title">${esc(d.doc_code)} ${esc(d.title)}</div>
+      <div class="doc-item-title">${esc(d.title)}</div>
       <div class="doc-item-meta">${d.page_count} 頁${tagPreview ? " · " + esc(tagPreview) : ""}</div>
     `;
     div.onclick = () => openDocument(d.id, 0, null);
@@ -307,7 +374,7 @@
       if (idx === state.currentPageIndex) opt.selected = true;
       els.pageSelect.appendChild(opt);
     });
-    els.docHeaderMeta.textContent = `${state.currentDoc.doc_code} · ${state.currentDoc.title}`;
+    els.docHeaderMeta.textContent = state.currentDoc.title;
     els.docHeaderMeta.title = state.currentDoc.source_rel_path;
   }
 
@@ -343,7 +410,7 @@
     if (paneKind === "orig") {
       head.innerHTML = `<span class="badge en">原始英文頁面</span><span>點選區塊可與右側譯文聯動</span>`;
     } else if (paneKind === "zh") {
-      head.innerHTML = `<span class="badge zh">繁體中文動態疊層</span><span>點擊區塊檢視原文與修訂</span>`;
+      head.innerHTML = `<span class="badge zh">繁體中文動態疊層</span><span>可直接選取複製譯文</span>`;
     } else {
       const modeBadge =
         state.overlayMode === "zh"
@@ -380,12 +447,12 @@
       ov.className = "overlay";
       const fillZh = paneKind === "zh" || (paneKind === "single" && state.overlayMode === "zh");
       const ghostOnly = paneKind === "orig";
-      const scaleFactor = typeof state.zoom === "number" ? Math.max(0.85, Math.min(1.4, state.zoom)) : 1;
 
       for (const b of page.blocks) {
         const [y1, x1, y2, x2] = b.bbox;
         const box = document.createElement("div");
         box.dataset.blockId = String(b.id);
+        box.dataset.bbox = JSON.stringify(b.bbox);
         const effZh = b.effective_zh || "";
         const isImg = b.block_type === "image" || !effZh;
 
@@ -411,10 +478,10 @@
         box.style.width = `${Math.max(1.0, (x2 - x1) / 10)}%`;
 
         if (fillZh && !isImg) {
+          box.dataset.rawZh = effZh;
           if (b.is_html && effZh.toLowerCase().includes("<table")) {
             box.innerHTML = sanitizeTableHtml(effZh);
           } else {
-            box.style.fontSize = autoFontSize(effZh.length, y2 - y1, x2 - x1, scaleFactor);
             box.textContent = effZh;
           }
         }
@@ -427,10 +494,7 @@
         box.addEventListener("click", (e) => {
           e.stopPropagation();
           state.selectedBlockId = b.id;
-          state.inspectorTab = "block";
-          syncInspectorTabs();
           renderStage();
-          renderInspector();
         });
         ov.appendChild(box);
       }
@@ -446,12 +510,23 @@
 
     scroller.appendChild(wrap);
     pane.appendChild(scroller);
+
+    const scheduleFit = () => requestAnimationFrame(() => refitOverlayFonts(wrap));
+    img.addEventListener("load", scheduleFit);
+    if (img.complete && img.naturalWidth > 0) scheduleFit();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => refitOverlayFonts(wrap));
+      ro.observe(img);
+      activeResizeObservers.push(ro);
+    }
+
     return pane;
   }
 
   function renderStage() {
     const page = state.currentPageData;
     if (!page) return;
+    clearResizeObservers();
     els.stage.innerHTML = "";
     els.stage.className = "stage " + (state.viewMode === "side" ? "mode-side" : "mode-single");
 
@@ -471,137 +546,125 @@
         : "疊層：英文原圖";
     els.overlayModeBtn.disabled = state.viewMode === "side";
     els.zoomLabel.textContent = state.zoom === "fit" ? "適高" : `${Math.round(state.zoom * 100)}%`;
-  }
-
-  function renderContentBox(text, isHtml, isEn) {
-    if (isHtml && (text || "").toLowerCase().includes("<table")) {
-      return `<div class="tbl-preview">${sanitizeTableHtml(text)}</div>`;
-    }
-    return `<div class="txtbox${isEn ? " en" : ""}">${esc(text || "（無內容）")}</div>`;
-  }
-
-  function syncInspectorTabs() {
-    document.querySelectorAll(".insp-tab").forEach((el) => {
-      el.classList.toggle("active", el.dataset.tab === state.inspectorTab);
-    });
+    els.fontScaleLabel.textContent = `字${Math.round(state.fontScale * 100)}%`;
   }
 
   function renderInspector() {
-    const page = state.currentPageData;
     const doc = state.currentDoc;
-    if (!page || !doc) return;
+    if (!doc) return;
 
-    if (state.inspectorTab === "full") {
-      const blocks = page.blocks.filter((b) => b.block_type !== "image");
-      let fullText = "";
-      if (state.fullTextLang === "zh") {
-        fullText = blocks.map((b) => stripHtml(b.effective_zh)).filter(Boolean).join("\n\n");
-      } else if (state.fullTextLang === "en") {
-        fullText = blocks.map((b) => stripHtml(b.text_en)).filter(Boolean).join("\n\n");
-      } else {
-        fullText = blocks
-          .map((b) => `[#${b.reading_order} ${b.block_type}]\nZH: ${stripHtml(b.effective_zh)}\nEN: ${stripHtml(b.text_en)}`)
-          .join("\n\n");
-      }
-      els.inspBody.innerHTML = `
-        <div class="card">
-          <div class="card-head">
-            <span>整頁純文（第 ${page.page_index} 頁）</span>
-            <button id="copyFullBtn" class="small" type="button">複製全文</button>
-          </div>
-          <div class="row-actions" style="margin-top:0;margin-bottom:8px;">
-            <button class="small ${state.fullTextLang === "zh" ? "primary" : ""}" data-flang="zh" type="button">純繁中</button>
-            <button class="small ${state.fullTextLang === "en" ? "primary" : ""}" data-flang="en" type="button">純英文</button>
-            <button class="small ${state.fullTextLang === "both" ? "primary" : ""}" data-flang="both" type="button">中英並陳</button>
-          </div>
-          <div class="txtbox" style="max-height:calc(100vh - 220px);">${esc(fullText || "（本頁無文字）")}</div>
-        </div>
-      `;
-      els.inspBody.querySelectorAll("[data-flang]").forEach((btn) => {
-        btn.onclick = () => {
-          state.fullTextLang = btn.dataset.flang;
-          renderInspector();
-        };
-      });
-      document.getElementById("copyFullBtn").onclick = async () => {
-        await navigator.clipboard.writeText(fullText);
-        showToast("已複製整頁文字");
-      };
-      return;
-    }
+    const folderName = (doc.source_rel_path || "").split("/").filter(Boolean).pop() || doc.title;
+    els.inspHeader.textContent = folderName;
+    els.inspHeader.title = doc.source_rel_path || doc.title;
+    els.inspFooter.textContent = `SN ${doc.doc_code}`;
 
-    if (state.inspectorTab === "meta") {
-      const activeTags = doc.tags.filter((t) => !t.removed);
-      const removedTags = doc.tags.filter((t) => t.removed);
-      els.inspBody.innerHTML = `
-        <div class="card">
-          <div class="card-head"><span>文件資訊</span><span class="pill">${esc(doc.doc_code)}</span></div>
-          <div><b>${esc(doc.title)}</b></div>
-          <div class="muted" style="margin-top:4px;">頁數：${doc.page_count} 頁 · 資料集：${esc(doc.collection)}</div>
-          <div style="margin-top:6px;"><span class="muted">原路徑：</span><span class="code-path">${esc(doc.source_rel_path)}</span></div>
-          <div style="margin-top:4px;"><span class="muted">衍生檔：</span><span class="code-path">${esc(doc.zh_md)}</span></div>
-        </div>
+    const page = state.currentPageData;
+    const imgLocation = (page && page.media_rel_path) ? page.media_rel_path : doc.source_rel_path;
 
-        <div class="card">
-          <div class="card-head"><span>文件標籤（不影響 OCR／譯文）</span></div>
-          <div id="activeTagsBox">
-            ${
-              activeTags.length
-                ? activeTags
-                    .map(
-                      (t) => `
-                  <div class="tag-row">
-                    <div class="tag-row-left">
-                      <span class="pill src-${esc(t.source)}">${esc(t.source)}</span>
-                      <span>${esc(t.name)}</span>
-                    </div>
-                    <button class="small danger" data-rm-tag="${esc(t.name)}" type="button">移除</button>
-                  </div>`
-                    )
-                    .join("")
-                : '<div class="muted">目前無啟用標籤</div>'
-            }
-          </div>
-          <form id="addTagForm" class="inline-form">
-            <input id="newTagInput" type="text" placeholder="輸入新標籤名稱…" list="allTagsDatalist" required />
-            <datalist id="allTagsDatalist">
-              ${state.tags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
-            </datalist>
-            <button class="primary" type="submit">新增</button>
-          </form>
+    const activeTags = doc.tags.filter((t) => !t.removed);
+    const removedTags = doc.tags.filter((t) => t.removed);
+    els.inspBody.innerHTML = `
+      <div class="card">
+        <div class="muted">頁數：${doc.page_count} 頁</div>
+        <div style="margin-top:6px;"><span class="muted">圖檔位置：</span><span class="code-path">${esc(imgLocation)}</span></div>
+        <div style="margin-top:6px;"><span class="muted">中文文字檔：</span><span class="code-path">${esc(doc.zh_md)}</span></div>
+        <div style="margin-top:6px;"><span class="muted">英文文字檔：</span><span class="code-path">${esc(doc.en_md)}</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span>文件標籤（不影響 OCR／譯文）</span></div>
+        <div id="activeTagsBox">
           ${
-            removedTags.length
-              ? `<div style="margin-top:10px;">
-                   <div class="muted" style="font-size:11px;margin-bottom:4px;">已人工移除（重掃不會還原，點選可復原）：</div>
-                   ${removedTags
-                     .map(
-                       (t) =>
-                         `<button class="small" style="margin:2px;" data-restore-tag="${esc(t.name)}" type="button">＋ 復原：${esc(t.name)}</button>`
-                     )
-                     .join("")}
-                 </div>`
-              : ""
+            activeTags.length
+              ? activeTags
+                  .map(
+                    (t) => `
+                <div class="tag-row">
+                  <div class="tag-row-left">
+                    <span class="pill src-${esc(t.source)}">${esc(t.source)}</span>
+                    <span>${esc(t.name)}</span>
+                  </div>
+                  <button class="small danger" data-rm-tag="${esc(t.name)}" type="button">移除</button>
+                </div>`
+                  )
+                  .join("")
+              : '<div class="muted">目前無啟用標籤</div>'
           }
         </div>
+        <form id="addTagForm" class="inline-form">
+          <input id="newTagInput" type="text" placeholder="輸入新標籤名稱…" list="allTagsDatalist" required />
+          <datalist id="allTagsDatalist">
+            ${state.tags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
+          </datalist>
+          <button class="primary" type="submit">新增</button>
+        </form>
+        ${
+          removedTags.length
+            ? `<div style="margin-top:10px;">
+                 <div class="muted" style="font-size:11px;margin-bottom:4px;">已人工移除（重掃不會還原，點選可復原）：</div>
+                 ${removedTags
+                   .map(
+                     (t) =>
+                       `<button class="small" style="margin:2px;" data-restore-tag="${esc(t.name)}" type="button">＋ 復原：${esc(t.name)}</button>`
+                   )
+                   .join("")}
+               </div>`
+            : ""
+        }
+      </div>
 
-        <div class="card">
-          <div class="card-head"><span>全域標籤調整與 docs_md 同步</span></div>
-          <form id="renameTagForm" class="inline-form" style="flex-direction:column;">
-            <input id="renameOldInput" type="text" placeholder="原標籤名稱…" list="allTagsDatalist" required />
-            <input id="renameNewInput" type="text" placeholder="新名稱（若已存在則自動合併）…" required />
-            <button type="submit">改名／合併標籤</button>
-          </form>
-          <div class="row-actions">
-            <button id="exportMdBtn" class="small" type="button">立即重建 docs_md/</button>
-          </div>
+      <div class="card">
+        <div class="card-head"><span>全域標籤調整與 docs_md 同步</span></div>
+        <form id="renameTagForm" class="inline-form" style="flex-direction:column;">
+          <input id="renameOldInput" type="text" placeholder="原標籤名稱…" list="allTagsDatalist" required />
+          <input id="renameNewInput" type="text" placeholder="新名稱（若已存在則自動合併）…" required />
+          <button type="submit">改名／合併標籤</button>
+        </form>
+        <div class="row-actions">
+          <button id="exportMdBtn" class="small" type="button">立即重建 docs_md/</button>
         </div>
-      `;
+      </div>
+    `;
 
-      document.getElementById("addTagForm").onsubmit = async (e) => {
-        e.preventDefault();
-        const inp = document.getElementById("newTagInput");
-        const name = inp.value.trim();
-        if (!name) return;
+    document.getElementById("addTagForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("newTagInput");
+      const name = inp.value.trim();
+      if (!name) return;
+      try {
+        await api(`/api/documents/${doc.id}/tags`, {
+          method: "POST",
+          body: JSON.stringify({ name }),
+        });
+        state.currentDoc = await api(`/api/documents/${doc.id}`);
+        await refreshTagsAndDocs();
+        renderInspector();
+        showToast(`已新增標籤「${name}」並同步 docs_md`);
+      } catch (err) {
+        showToast(`失敗：${err.message}`);
+      }
+    };
+
+    els.inspBody.querySelectorAll("[data-rm-tag]").forEach((btn) => {
+      btn.onclick = async () => {
+        const name = btn.dataset.rmTag;
+        try {
+          await api(`/api/documents/${doc.id}/tags?name=${encodeURIComponent(name)}`, {
+            method: "DELETE",
+          });
+          state.currentDoc = await api(`/api/documents/${doc.id}`);
+          await refreshTagsAndDocs();
+          renderInspector();
+          showToast(`已移除標籤「${name}」（已標記防重掃還原）`);
+        } catch (err) {
+          showToast(`失敗：${err.message}`);
+        }
+      };
+    });
+
+    els.inspBody.querySelectorAll("[data-restore-tag]").forEach((btn) => {
+      btn.onclick = async () => {
+        const name = btn.dataset.restoreTag;
         try {
           await api(`/api/documents/${doc.id}/tags`, {
             method: "POST",
@@ -610,167 +673,40 @@
           state.currentDoc = await api(`/api/documents/${doc.id}`);
           await refreshTagsAndDocs();
           renderInspector();
-          showToast(`已新增標籤「${name}」並同步 docs_md`);
+          showToast(`已復原標籤「${name}」`);
         } catch (err) {
           showToast(`失敗：${err.message}`);
         }
       };
+    });
 
-      els.inspBody.querySelectorAll("[data-rm-tag]").forEach((btn) => {
-        btn.onclick = async () => {
-          const name = btn.dataset.rmTag;
-          try {
-            await api(`/api/documents/${doc.id}/tags?name=${encodeURIComponent(name)}`, {
-              method: "DELETE",
-            });
-            state.currentDoc = await api(`/api/documents/${doc.id}`);
-            await refreshTagsAndDocs();
-            renderInspector();
-            showToast(`已移除標籤「${name}」（已標記防重掃還原）`);
-          } catch (err) {
-            showToast(`失敗：${err.message}`);
-          }
-        };
-      });
-
-      els.inspBody.querySelectorAll("[data-restore-tag]").forEach((btn) => {
-        btn.onclick = async () => {
-          const name = btn.dataset.restoreTag;
-          try {
-            await api(`/api/documents/${doc.id}/tags`, {
-              method: "POST",
-              body: JSON.stringify({ name }),
-            });
-            state.currentDoc = await api(`/api/documents/${doc.id}`);
-            await refreshTagsAndDocs();
-            renderInspector();
-            showToast(`已復原標籤「${name}」`);
-          } catch (err) {
-            showToast(`失敗：${err.message}`);
-          }
-        };
-      });
-
-      document.getElementById("renameTagForm").onsubmit = async (e) => {
-        e.preventDefault();
-        const oldName = document.getElementById("renameOldInput").value.trim();
-        const newName = document.getElementById("renameNewInput").value.trim();
-        if (!oldName || !newName) return;
-        try {
-          await api("/api/tags/rename", {
-            method: "POST",
-            body: JSON.stringify({ old_name: oldName, new_name: newName }),
-          });
-          state.currentDoc = await api(`/api/documents/${doc.id}`);
-          await refreshTagsAndDocs();
-          renderInspector();
-          showToast(`已完成標籤改名／合併：${oldName} → ${newName}`);
-        } catch (err) {
-          showToast(`失敗：${err.message}`);
-        }
-      };
-
-      document.getElementById("exportMdBtn").onclick = async () => {
-        try {
-          const res = await api("/api/export-md", { method: "POST", body: "{}" });
-          showToast(`已重建 docs_md（${res.result.written_documents} 份文件）`);
-        } catch (err) {
-          showToast(`失敗：${err.message}`);
-        }
-      };
-      return;
-    }
-
-    // Tab: block
-    const b =
-      page.blocks.find((x) => x.id === state.selectedBlockId) ||
-      page.blocks.find((x) => x.block_type !== "image" && (x.effective_zh || x.text_en));
-
-    if (!b) {
-      els.inspBody.innerHTML = '<div class="card muted">本頁無可顯示的文字區塊。</div>';
-      return;
-    }
-
-    els.inspBody.innerHTML = `
-      <div style="margin-bottom:8px;">
-        <span class="pill">#${b.reading_order}</span>
-        <span class="pill">${esc(b.block_type)}</span>
-        <span class="pill">bbox [${b.bbox.join(",")}]</span>
-        ${b.is_edited ? '<span class="badge edited">人工修訂</span>' : ""}
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <span>繁體中文譯文</span>
-          <button id="copyZhBtn" class="small" type="button">複製</button>
-        </div>
-        ${renderContentBox(b.effective_zh, b.is_html, false)}
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <span>人工校對修訂（獨立存於 text_zh_edited）</span>
-        </div>
-        <textarea id="zhEditor" class="editor" placeholder="直接修改此區塊繁中譯文…">${esc(b.effective_zh || "")}</textarea>
-        <div class="row-actions">
-          <button id="saveEditBtn" class="primary" type="button">儲存修訂</button>
-          ${b.is_edited ? '<button id="revertEditBtn" class="danger" type="button">還原 AI 原譯</button>' : ""}
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <span>英文 OCR 原文</span>
-          <button id="copyEnBtn" class="small" type="button">複製</button>
-        </div>
-        ${renderContentBox(b.text_en, b.is_html, true)}
-      </div>
-    `;
-
-    document.getElementById("copyZhBtn").onclick = async () => {
-      await navigator.clipboard.writeText(stripHtml(b.effective_zh));
-      showToast("已複製繁中譯文");
-    };
-    document.getElementById("copyEnBtn").onclick = async () => {
-      await navigator.clipboard.writeText(stripHtml(b.text_en));
-      showToast("已複製英文原文");
-    };
-    document.getElementById("saveEditBtn").onclick = async () => {
-      const val = document.getElementById("zhEditor").value;
+    document.getElementById("renameTagForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const oldName = document.getElementById("renameOldInput").value.trim();
+      const newName = document.getElementById("renameNewInput").value.trim();
+      if (!oldName || !newName) return;
       try {
-        const res = await api(`/api/blocks/${b.id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ text_zh_edited: val }),
+        await api("/api/tags/rename", {
+          method: "POST",
+          body: JSON.stringify({ old_name: oldName, new_name: newName }),
         });
-        b.text_zh_edited = res.text_zh_edited;
-        b.effective_zh = res.effective_zh;
-        b.is_edited = res.is_edited;
-        renderStage();
+        state.currentDoc = await api(`/api/documents/${doc.id}`);
+        await refreshTagsAndDocs();
         renderInspector();
-        showToast("已儲存人工修訂並更新 FTS5 與 docs_md");
+        showToast(`已完成標籤改名／合併：${oldName} → ${newName}`);
       } catch (err) {
-        showToast(`儲存失敗：${err.message}`);
+        showToast(`失敗：${err.message}`);
       }
     };
-    const revertBtn = document.getElementById("revertEditBtn");
-    if (revertBtn) {
-      revertBtn.onclick = async () => {
-        try {
-          const res = await api(`/api/blocks/${b.id}`, {
-            method: "PATCH",
-            body: JSON.stringify({ text_zh_edited: null }),
-          });
-          b.text_zh_edited = null;
-          b.effective_zh = res.effective_zh;
-          b.is_edited = false;
-          renderStage();
-          renderInspector();
-          showToast("已還原為 AI 原始譯文");
-        } catch (err) {
-          showToast(`還原失敗：${err.message}`);
-        }
-      };
-    }
+
+    document.getElementById("exportMdBtn").onclick = async () => {
+      try {
+        const res = await api("/api/export-md", { method: "POST", body: "{}" });
+        showToast(`已重建 docs_md（${res.result.written_documents} 份文件）`);
+      } catch (err) {
+        showToast(`失敗：${err.message}`);
+      }
+    };
   }
 
   let searchTimer = null;
@@ -862,6 +798,17 @@
     renderStage();
   };
 
+  els.fontDownBtn.onclick = () => {
+    state.fontScale = Math.max(0.7, Number((state.fontScale - 0.1).toFixed(2)));
+    els.fontScaleLabel.textContent = `字${Math.round(state.fontScale * 100)}%`;
+    els.stage.querySelectorAll(".page-wrap").forEach((w) => refitOverlayFonts(w));
+  };
+  els.fontUpBtn.onclick = () => {
+    state.fontScale = Math.min(1.6, Number((state.fontScale + 0.1).toFixed(2)));
+    els.fontScaleLabel.textContent = `字${Math.round(state.fontScale * 100)}%`;
+    els.stage.querySelectorAll(".page-wrap").forEach((w) => refitOverlayFonts(w));
+  };
+
   els.zoomFitBtn.onclick = () => {
     state.zoom = "fit";
     renderStage();
@@ -880,14 +827,6 @@
   els.toggleInspectorBtn.onclick = () => {
     els.inspector.classList.toggle("collapsed");
   };
-
-  document.querySelectorAll(".insp-tab").forEach((el) => {
-    el.onclick = () => {
-      state.inspectorTab = el.dataset.tab;
-      syncInspectorTabs();
-      renderInspector();
-    };
-  });
 
   window.addEventListener("keydown", (e) => {
     const tag = document.activeElement?.tagName;

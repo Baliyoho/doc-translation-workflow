@@ -42,13 +42,18 @@
       <div class="toolbar-group">
         <button id="viewModeBtn" type="button" title="切換單頁／左右對照 (V)">視圖：單頁切換</button>
         <button id="overlayModeBtn" class="primary" type="button" title="切換中文疊層／透明框線／原圖 (空白鍵)">疊層：中文覆蓋</button>
+        <div class="zoom-controls" title="調整覆蓋中文字級">
+          <button id="fontDownBtn" type="button" title="縮小覆蓋字級">A−</button>
+          <span id="fontScaleLabel" class="zoom-label">字100%</span>
+          <button id="fontUpBtn" type="button" title="放大覆蓋字級">A+</button>
+        </div>
         <div class="zoom-controls">
           <button id="zoomFitBtn" type="button" title="適合視窗高度">適高</button>
           <button id="zoomOutBtn" type="button" title="縮小">−</button>
           <span id="zoomLabel" class="zoom-label">適高</span>
           <button id="zoomInBtn" type="button" title="放大">+</button>
         </div>
-        <button id="toggleInspectorBtn" type="button" title="展開或收合右側面板">檢視器</button>
+        <button id="toggleInspectorBtn" type="button" title="展開或收合右側檔案資訊">檔案資訊</button>
       </div>
     </header>
 
@@ -56,12 +61,9 @@
   </main>
 
   <aside id="inspector" class="inspector">
-    <div class="insp-tabs">
-      <button class="insp-tab active" data-tab="block" type="button">逐塊與修訂</button>
-      <button class="insp-tab" data-tab="full" type="button">整頁純文</button>
-      <button class="insp-tab" data-tab="meta" type="button">標籤與文件</button>
-    </div>
+    <div id="inspHeader" class="insp-header">載入中…</div>
     <div id="inspBody" class="insp-body"></div>
+    <div id="inspFooter" class="insp-footer"></div>
   </aside>
 
   <div id="toast" class="toast" hidden></div>

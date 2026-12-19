@@ -82,7 +82,7 @@
 | `src/import_raw_runs.py` | 由既有 `raw_runs/` JSON 底稿零 API 費用重建 `archive.sqlite`（保留人工修訂）並同步 `docs_md/` | `python3 -X utf8 src/import_raw_runs.py --data-root ...` | `src/db.py`、`src/export_md.py` |
 | `src/archive_cli.py` | Agent 與終端機查詢及彈性標籤管理 CLI（`stats`、`tags`、`docs`、`search`、`show`、`tag`、`glossary`、`export-md`） | `python3 -X utf8 src/archive_cli.py --help` | `src/db.py`、`src/export_md.py` |
 | `src/server.py` | 零外部相依薄後端 Web 服務（REST API、FTS5 檢索、人工校對寫回、標籤編輯與媒體串流） | `python3 -X utf8 src/server.py --data-root pilot_data` | `src/db.py`、`src/storage.py`、`src/export_md.py` |
-| `src/web/` | 瀏覽器動態疊層輕量殼前端（`index.html`、`styles.css`、`app.js`：點擊切換／並排對照、檢索高亮、校對與標籤編輯） | 由 `src/server.py` 提供於 `/` 與 `/static/` | 現代瀏覽器 |
+| `src/web/` | 瀏覽器動態疊層輕量殼前端（`index.html`、`styles.css`、`app.js`：點擊切換／並排對照、自適應字級、檢索高亮與標籤編輯） | 由 `src/server.py` 提供於 `/` 與 `/static/` | 現代瀏覽器 |
 | `tests/test_r3_viewer_cli.py` | R3 端對端自動化測試（資料庫遷移、標籤防覆蓋、FTS5、`docs_md`、CLI、薄後端 API 與路徑穿越安全檢查） | `python3 -X utf8 -m unittest discover -s tests -v` | Python 3.12+（`unittest`） |
 | `src/vision_ocr.swift` | macOS 原生 Vision 引擎：四方向自動轉正偵測、`.accurate` 英文 OCR 與歸一化座標輸出 | `swiftc -O src/vision_ocr.swift -o tmp/vision_ocr` | macOS Swift / Vision / CoreGraphics |
 | `src/run_pilot_local.py` | 本機零費用實測編排器（入庫 → 平行 Vision 抓框 → 轉正 WebP 快取 → 段落合併入庫 → 互動式 HTML 預覽） | `python3 -X utf8 src/run_pilot_local.py` | `src/db.py`、`src/ingest.py`、`src/vision_ocr.swift`、Pillow |
