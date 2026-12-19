@@ -175,11 +175,25 @@ button.small {
 
 .tag-cloud {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  max-height: 158px;
+  overflow-y: auto;
+}
+
+.tag-group-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  margin-bottom: 3px;
+}
+
+.tag-chip-row {
+  display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 8px;
-  max-height: 98px;
-  overflow-y: auto;
 }
 
 .tag-chip {
@@ -194,6 +208,18 @@ button.small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tag-chip.kind-curated {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.34);
+  color: #a7f3d0;
+}
+
+.tag-chip.kind-curated.active {
+  background: #059669;
+  border-color: #10b981;
+  color: #fff;
 }
 
 .tag-chip:hover {
@@ -710,6 +736,30 @@ textarea.editor:focus {
   gap: 6px;
   min-width: 0;
   word-break: break-all;
+}
+
+.tag-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.collapse-box {
+  margin-top: 9px;
+  border-top: 1px solid var(--border);
+  padding-top: 7px;
+}
+
+.collapse-box summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.collapse-box summary:hover {
+  color: var(--text);
 }
 
 .inline-form {

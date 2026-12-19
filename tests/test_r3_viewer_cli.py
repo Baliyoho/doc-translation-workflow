@@ -82,26 +82,38 @@ class TestR3ViewerAndCLI(unittest.TestCase):
 
     def test_tag_removal_not_overwritten_by_rescan(self) -> None:
         conn = connect(self.db_path)
-        self.assertTrue(remove_manual_tag(conn, 1, "SAJM"))
-        # 模擬再次掃描資料夾：已被人工移除的標籤絕不可復活
+        self.assertTrue(remove_manual_tag(conn, 1, "SAJM", kind="folder"))
+        # 模擬再次掃描資料夾：已被人工移除的原資料夾標籤絕不可復活
         attach_auto_tag(conn, 1, "SAJM", source="folder")
         row = conn.execute(
             """
-            SELECT dt.removed, dt.source
+            SELECT dt.removed, dt.source, t.kind
             FROM document_tags dt
             JOIN tags t ON t.id = dt.tag_id
-            WHERE dt.document_id = 1 AND t.name = 'SAJM'
+            WHERE dt.document_id = 1 AND t.name = 'SAJM' AND t.kind = 'folder'
             """
         ).fetchone()
         self.assertEqual(row["removed"], 1)
-        # 人工復原應成功
-        add_manual_tag(conn, 1, "SAJM")
+        # 同名可獨立建立正式歸類標籤，互不衝突
+        add_manual_tag(conn, 1, "SAJM", kind="curated")
+        cur_row = conn.execute(
+            """
+            SELECT dt.removed, dt.source, t.kind
+            FROM document_tags dt
+            JOIN tags t ON t.id = dt.tag_id
+            WHERE dt.document_id = 1 AND t.name = 'SAJM' AND t.kind = 'curated'
+            """
+        ).fetchone()
+        self.assertEqual(cur_row["removed"], 0)
+        self.assertEqual(cur_row["kind"], "curated")
+        # 復原原資料夾標籤亦獨立運作
+        add_manual_tag(conn, 1, "SAJM", kind="folder")
         row2 = conn.execute(
             """
             SELECT dt.removed, dt.source
             FROM document_tags dt
             JOIN tags t ON t.id = dt.tag_id
-            WHERE dt.document_id = 1 AND t.name = 'SAJM'
+            WHERE dt.document_id = 1 AND t.name = 'SAJM' AND t.kind = 'folder'
             """
         ).fetchone()
         self.assertEqual(row2["removed"], 0)
@@ -151,11 +163,15 @@ class TestR3ViewerAndCLI(unittest.TestCase):
         self.assertEqual(hits[0]["doc_code"], "D0001")
 
         run_cli("tag", "add", "D0001", "重點史料")
-        docs = run_cli("docs", "--tag", "重點史料")
+        docs = run_cli("docs", "--tag", "重點史料", "--tag-kind", "curated")
         self.assertEqual(len(docs), 1)
-        # 驗證 docs_md frontmatter 已同步
+        self.assertIn("重點史料", docs[0]["curated_tags"])
+        self.assertIn("SAJM", docs[0]["folder_tags"])
+        # 驗證 docs_md frontmatter 同時區分 tags 與 folder_tags
         zh_file = list((self.root / "docs_md" / "zh").glob("D0001-*.md"))[0]
-        self.assertIn("重點史料", zh_file.read_text(encoding="utf-8"))
+        zh_md = zh_file.read_text(encoding="utf-8")
+        self.assertIn("重點史料", zh_md)
+        self.assertIn("folder_tags:", zh_md)
 
     def test_http_server_endpoints_and_security(self) -> None:
         httpd = create_server(self.root, host="127.0.0.1", port=0)
@@ -210,12 +226,18 @@ class TestR3ViewerAndCLI(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertFalse(rev["is_edited"])
 
-            # 標籤新增與移除
-            st, t_add = req_json("POST", "/api/documents/1/tags", {"name": "糖業專題"})
+            # 正式歸類標籤新增、查詢與移除
+            st, t_add = req_json("POST", "/api/documents/1/tags", {"name": "糖業專題", "kind": "curated"})
             self.assertEqual(st, 200)
             self.assertTrue(t_add["ok"])
+            self.assertEqual(t_add["tag"]["kind"], "curated")
 
-            st, t_rm = req_json("DELETE", "/api/documents/1/tags?" + urlencode({"name": "糖業專題"}))
+            st, t_list = req_json("GET", "/api/tags")
+            self.assertEqual(st, 200)
+            self.assertTrue(any(t["name"] == "糖業專題" for t in t_list["curated"]))
+            self.assertTrue(any(t["name"] == "SAJM" for t in t_list["folder"]))
+
+            st, t_rm = req_json("DELETE", "/api/documents/1/tags?" + urlencode({"name": "糖業專題", "kind": "curated"}))
             self.assertEqual(st, 200)
             self.assertTrue(t_rm["removed"])
         finally:

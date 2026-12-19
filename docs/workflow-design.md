@@ -1,6 +1,6 @@
 # 標準化文檔翻譯工作流設計（Workflow Design）
 
-> 最後更新：2026-12-19（補入 Agent 友善 `docs_md/` 衍生層與可調整標籤規格）
+> 最後更新：2026-12-19（標籤拆分為「原資料夾標籤」與「正式歸類標籤」兩類）
 
 本檔記載本專案現行定案的系統設計規格（現況）；各決策的裁定經過與被否決選項見 [docs/history.md](history.md)，專案名詞對照見 [docs/glossary.md](glossary.md)。
 
@@ -21,9 +21,11 @@
 
 1. **`documents`（邏輯文件，最小管理與閱讀單位）**
    - 欄位：`id`、`title`、`collection`（資料集批次）、`source_rel_path`（原路徑溯源）、`group_key`（前綴分組鍵）、`page_count`、`metadata_json`（預留擴充欄，供待定的年代／RG-BOX 檔號／校對星標等欄位使用）、`created_at`、`updated_at`。
-2. **`tags` 與 `document_tags`（多對多標籤／屬性，保留日後彈性調整空間）**
-   - 入庫時先將文件上層資料夾名稱自動轉為初始標籤（取代僵硬的資料夾樹表）；瀏覽介面可依標籤篩選，亦可視需要從 `source_rel_path` 或標籤展開虛擬樹。
-   - **可調整與防覆蓋設計**：`document_tags` 需記錄標籤來源（如 `source`：`folder`／`rule`／`manual`，並保留人工移除紀錄以免重掃還原），且標籤完全與 OCR／翻譯解耦（`raw_runs/` 與 `pages`／`blocks` 僅綁定 `document_id` 與原檔路徑）。日後新增、改名、合併或重分文件標籤（無論透過規則檔、CLI 或輕量殼 UI）皆零 API 成本、不覆蓋人工調整，調整後可於數秒內同步刷新 `docs_md/`。
+2. **`tags` 與 `document_tags`（雙軌多對多標籤／屬性，保留日後彈性調整空間）**
+   - **雙類命名空間（`tags.kind`）**：將標籤明確拆為兩類且各自獨立（`UNIQUE(name, kind)`，即使同名也不衝突）：
+     1. **原資料夾標籤（`folder`）**：入庫時自動由文件上層資料夾名稱帶入，完整保留原始檔櫃歸檔溯源。
+     2. **正式歸類標籤（`curated`）**：供使用者與後續規則建立的正式主題分類體系，於瀏覽介面、CLI 與 `docs_md/` 中皆與原資料夾標籤清楚分組。
+   - **可調整與防覆蓋設計**：`document_tags` 記錄標籤來源（`source`：`folder`／`rule`／`manual`）與 `removed` 標記（人工隱藏／移除後重掃不會還原），且標籤完全與 OCR／翻譯解耦（`raw_runs/` 與 `pages`／`blocks` 僅綁定 `document_id` 與原檔路徑）。日後新增、改名、合併或重分文件標籤皆零 API 成本、不覆蓋人工調整，調整後即時同步刷新 `docs_md/`。
 3. **`pages`（文件內各頁，流水線原子處理與斷點續跑單位）**
    - 欄位：`id`、`document_id`、`page_index`、`media_rel_path`（相對於 `DATA_ROOT/media/`）、`cache_rel_path`（已轉正 WebP 閱讀圖相對路徑）、`sha256`、`width`、`height`、`rotation`（`0 / 90 / 180 / 270`）、`duplicate_flag`、`ocr_status`、`translate_status`、`model_name`、`prompt_version`、`error_message`、`updated_at`。
 4. **`blocks` 與 `blocks_fts`（文字區塊與中英文對照檢索）**
@@ -73,7 +75,7 @@
 
 - **Agent 友善純文字衍生層（`docs_md/`）與查詢 CLI**：
   - 採**中英同檔名分檔（`en/` 與 `zh/`）**，免去 `bbox` 座標雜訊與雙語混排的 token 浪費，支援任意 Agent 直接 `grep`／`read_file` 或匯入 Obsidian／NotebookLM／RAG。
-  - 每份 `.md` 附 YAML Frontmatter（`doc_id`、`title`、`tags`、`source_rel_path`、`page_count`），內文依校正後閱讀順序以 `## Page N (<檔名>) {#pXXXX}` 分段、HTML 表格轉為標準 Markdown Table。
+  - 每份 `.md` 附 YAML Frontmatter（`doc_id`、`title`、`tags`〔正式歸類標籤〕、`folder_tags`〔原資料夾標籤〕、`source_rel_path`、`page_count`），內文依校正後閱讀順序以 `## Page N (<檔名>) {#pXXXX}` 分段、HTML 表格轉為標準 Markdown Table。
   - **檔名不綁標籤**：固定以 `D0001-<slug>.md` 命名，日後無論如何重分文件標籤，既有檔案路徑皆不斷鏈，只需從 SQLite 秒速重建更新 YAML Frontmatter 與 `INDEX.md`。
   - 另於 R2／R3 提供輕量查詢 CLI，讓具終端權限的 Agent 可直查 SQLite FTS5 與 `tags` 後跳讀對應 `.md`。
 - 備份策略：大體積唯讀原圖（~10 GB）走本地／NAS 磁碟備份；高價值小體積資料（`db/` ＋ `raw_runs/`，合計 ~100 MB）可定期同步雲端異地備份；`docs_md/`（~30–35 MB）亦可隨時由 `db/` 重建或直接提供 Agent 掛載。

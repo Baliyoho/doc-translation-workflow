@@ -8,6 +8,8 @@ import re
 import sqlite3
 from typing import Any
 
+VALID_TAG_KINDS = ("curated", "folder")
+
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
@@ -27,7 +29,9 @@ CREATE TABLE IF NOT EXISTS documents (
 
 CREATE TABLE IF NOT EXISTS tags (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'curated' CHECK (kind IN ('curated', 'folder')),
+    UNIQUE(name, kind)
 );
 
 CREATE TABLE IF NOT EXISTS document_tags (
@@ -114,6 +118,13 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WORD_SPLIT_RE = re.compile(r"[^\w\u4e00-\u9fff\u3400-\u4dbf]+", re.UNICODE)
 
 
+def _validate_kind(kind: str) -> str:
+    k = kind.strip().lower()
+    if k not in VALID_TAG_KINDS:
+        raise ValueError(f"無效的標籤類別：{kind}（僅支援 curated／folder）")
+    return k
+
+
 def strip_html_text(text: str | None) -> str:
     """移除表格 HTML 標籤，保留可讀文字以供 FTS5 索引與摘要顯示。"""
     if not text:
@@ -152,19 +163,60 @@ def cjk_bigram_tokenize(text: str) -> str:
 
 
 def migrate_schema(conn: sqlite3.Connection) -> None:
-    """冪等升級既有資料庫結構（補齊 document_tags 來源與人工移除防覆蓋欄位）。"""
-    cols = {r["name"] for r in conn.execute("PRAGMA table_info(document_tags)").fetchall()}
+    """冪等升級既有資料庫結構（補齊 document_tags 來源／防覆蓋欄位，與 tags.kind 雙軌分類）。"""
     changed = False
-    if "source" not in cols:
+
+    dt_cols = {r["name"] for r in conn.execute("PRAGMA table_info(document_tags)").fetchall()}
+    if "source" not in dt_cols:
         conn.execute("ALTER TABLE document_tags ADD COLUMN source TEXT NOT NULL DEFAULT 'folder'")
         changed = True
-    if "removed" not in cols:
+    if "removed" not in dt_cols:
         conn.execute("ALTER TABLE document_tags ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
         changed = True
-    if "updated_at" not in cols:
+    if "updated_at" not in dt_cols:
         conn.execute("ALTER TABLE document_tags ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
         conn.execute("UPDATE document_tags SET updated_at = datetime('now') WHERE updated_at = ''")
         changed = True
+
+    # 升級 tags 表：加入 kind ('folder' 原資料夾標籤 / 'curated' 正式歸類標籤) 並改為 UNIQUE(name, kind)
+    tag_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tags)").fetchall()}
+    if "kind" not in tag_cols:
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            conn.execute(
+                """
+                CREATE TABLE tags_new (
+                    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'curated' CHECK (kind IN ('curated', 'folder')),
+                    UNIQUE(name, kind)
+                )
+                """
+            )
+            # 依 document_tags.source 判別既有標籤類別：來自 folder 的標為 'folder'，其餘標為 'curated'
+            conn.execute(
+                """
+                INSERT INTO tags_new (id, name, kind)
+                SELECT t.id, t.name,
+                       CASE
+                           WHEN EXISTS (
+                               SELECT 1 FROM document_tags dt
+                               WHERE dt.tag_id = t.id AND dt.source = 'folder'
+                           ) THEN 'folder'
+                           ELSE 'curated'
+                       END
+                FROM tags t
+                """
+            )
+            conn.execute("DROP TABLE tags")
+            conn.execute("ALTER TABLE tags_new RENAME TO tags")
+            conn.commit()
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+        changed = True
+
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tags_kind ON tags(kind, name)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_tags_active ON document_tags(document_id, removed)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_tags_tag ON document_tags(tag_id, removed)")
     if changed:
@@ -181,17 +233,26 @@ def connect(db_path: pathlib.Path) -> sqlite3.Connection:
     return conn
 
 
-def ensure_tag(conn: sqlite3.Connection, name: str) -> int:
+def ensure_tag(conn: sqlite3.Connection, name: str, *, kind: str = "curated") -> int:
     clean = name.strip()
     if not clean:
         raise ValueError("標籤名稱不可為空")
-    conn.execute("INSERT OR IGNORE INTO tags(name) VALUES (?)", (clean,))
-    return conn.execute("SELECT id FROM tags WHERE name = ?", (clean,)).fetchone()["id"]
+    k = _validate_kind(kind)
+    conn.execute("INSERT OR IGNORE INTO tags(name, kind) VALUES (?, ?)", (clean, k))
+    return conn.execute("SELECT id FROM tags WHERE name = ? AND kind = ?", (clean, k)).fetchone()["id"]
 
 
-def attach_auto_tag(conn: sqlite3.Connection, document_id: int, tag_name: str, *, source: str = "folder") -> None:
-    """寫入自動標籤（folder／rule）；若該文件曾人工移除此標籤則不覆蓋還原。"""
-    tid = ensure_tag(conn, tag_name)
+def attach_auto_tag(
+    conn: sqlite3.Connection,
+    document_id: int,
+    tag_name: str,
+    *,
+    source: str = "folder",
+    kind: str | None = None,
+) -> None:
+    """寫入自動標籤（source='folder' 歸入原資料夾標籤；source='rule' 預設歸入正式歸類標籤）；已人工移除者不還原。"""
+    eff_kind = _validate_kind(kind or ("folder" if source == "folder" else "curated"))
+    tid = ensure_tag(conn, tag_name, kind=eff_kind)
     row = conn.execute(
         "SELECT source, removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
         (document_id, tid),
@@ -208,9 +269,16 @@ def attach_auto_tag(conn: sqlite3.Connection, document_id: int, tag_name: str, *
         )
 
 
-def add_manual_tag(conn: sqlite3.Connection, document_id: int, tag_name: str) -> dict[str, Any]:
-    """人工新增或恢復文件標籤（source='manual', removed=0）。"""
-    tid = ensure_tag(conn, tag_name)
+def add_manual_tag(
+    conn: sqlite3.Connection,
+    document_id: int,
+    tag_name: str,
+    *,
+    kind: str = "curated",
+) -> dict[str, Any]:
+    """人工新增或復原文件標籤（預設為正式歸類標籤 kind='curated'）。"""
+    k = _validate_kind(kind)
+    tid = ensure_tag(conn, tag_name, kind=k)
     conn.execute(
         """
         INSERT INTO document_tags (document_id, tag_id, source, removed, updated_at)
@@ -222,60 +290,84 @@ def add_manual_tag(conn: sqlite3.Connection, document_id: int, tag_name: str) ->
         """,
         (document_id, tid),
     )
-    return {"tag_id": tid, "name": tag_name.strip(), "source": "manual"}
+    return {"tag_id": tid, "name": tag_name.strip(), "kind": k, "source": "manual"}
 
 
-def remove_manual_tag(conn: sqlite3.Connection, document_id: int, tag_name: str) -> bool:
-    """人工移除文件標籤：若原本存在則標記 removed=1（防重掃還原）。"""
-    row = conn.execute("SELECT id FROM tags WHERE name = ?", (tag_name.strip(),)).fetchone()
-    if row is None:
-        return False
-    tid = row["id"]
-    existing = conn.execute(
-        "SELECT source, removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
-        (document_id, tid),
-    ).fetchone()
-    if existing is None or existing["removed"] == 1:
-        return False
-    conn.execute(
-        """
-        UPDATE document_tags
-        SET removed = 1, source = 'manual', updated_at = datetime('now')
-        WHERE document_id = ? AND tag_id = ?
-        """,
-        (document_id, tid),
-    )
-    return True
+def remove_manual_tag(
+    conn: sqlite3.Connection,
+    document_id: int,
+    tag_name: str,
+    *,
+    kind: str | None = None,
+) -> bool:
+    """人工移除文件標籤：標記 removed=1（防重掃還原）；未指定 kind 時依序比對 curated 與 folder。"""
+    clean = tag_name.strip()
+    kinds_to_try = [_validate_kind(kind)] if kind else ["curated", "folder"]
+    for k in kinds_to_try:
+        row = conn.execute("SELECT id FROM tags WHERE name = ? AND kind = ?", (clean, k)).fetchone()
+        if row is None:
+            continue
+        tid = row["id"]
+        existing = conn.execute(
+            "SELECT source, removed FROM document_tags WHERE document_id = ? AND tag_id = ?",
+            (document_id, tid),
+        ).fetchone()
+        if existing is None or existing["removed"] == 1:
+            continue
+        conn.execute(
+            """
+            UPDATE document_tags
+            SET removed = 1, source = 'manual', updated_at = datetime('now')
+            WHERE document_id = ? AND tag_id = ?
+            """,
+            (document_id, tid),
+        )
+        return True
+    return False
 
 
-def rename_tag(conn: sqlite3.Connection, old_name: str, new_name: str) -> dict[str, Any]:
-    """全域改名標籤；若目標名稱已存在則自動合併。"""
+def rename_tag(
+    conn: sqlite3.Connection,
+    old_name: str,
+    new_name: str,
+    *,
+    kind: str = "curated",
+) -> dict[str, Any]:
+    """同類別內全域改名標籤；若目標名稱於同類別已存在則自動合併。"""
+    k = _validate_kind(kind)
     old_clean = old_name.strip()
     new_clean = new_name.strip()
     if not old_clean or not new_clean:
         raise ValueError("原標籤與新標籤名稱不可為空")
     if old_clean == new_clean:
-        return {"action": "noop", "name": new_clean}
-    old_row = conn.execute("SELECT id FROM tags WHERE name = ?", (old_clean,)).fetchone()
+        return {"action": "noop", "name": new_clean, "kind": k}
+    old_row = conn.execute("SELECT id FROM tags WHERE name = ? AND kind = ?", (old_clean, k)).fetchone()
     if old_row is None:
-        raise ValueError(f"找不到標籤：{old_clean}")
-    new_row = conn.execute("SELECT id FROM tags WHERE name = ?", (new_clean,)).fetchone()
+        raise ValueError(f"找不到 {k} 類別標籤：{old_clean}")
+    new_row = conn.execute("SELECT id FROM tags WHERE name = ? AND kind = ?", (new_clean, k)).fetchone()
     if new_row is not None:
-        return merge_tags(conn, old_clean, new_clean)
+        return merge_tags(conn, old_clean, new_clean, kind=k)
     conn.execute("UPDATE tags SET name = ? WHERE id = ?", (new_clean, old_row["id"]))
-    return {"action": "renamed", "old_name": old_clean, "new_name": new_clean}
+    return {"action": "renamed", "old_name": old_clean, "new_name": new_clean, "kind": k}
 
 
-def merge_tags(conn: sqlite3.Connection, src_name: str, dst_name: str) -> dict[str, Any]:
-    """將 src_name 標籤合併至 dst_name（保留人工移除與啟用優先序），再刪除 src_name。"""
+def merge_tags(
+    conn: sqlite3.Connection,
+    src_name: str,
+    dst_name: str,
+    *,
+    kind: str = "curated",
+) -> dict[str, Any]:
+    """將同類別內 src_name 標籤合併至 dst_name，再刪除 src_name。"""
+    k = _validate_kind(kind)
     src_clean = src_name.strip()
     dst_clean = dst_name.strip()
     if not src_clean or not dst_clean or src_clean == dst_clean:
         raise ValueError("來源與目標標籤必須為兩個不同的非空名稱")
-    src_row = conn.execute("SELECT id FROM tags WHERE name = ?", (src_clean,)).fetchone()
+    src_row = conn.execute("SELECT id FROM tags WHERE name = ? AND kind = ?", (src_clean, k)).fetchone()
     if src_row is None:
-        raise ValueError(f"找不到來源標籤：{src_clean}")
-    dst_id = ensure_tag(conn, dst_clean)
+        raise ValueError(f"找不到 {k} 類別來源標籤：{src_clean}")
+    dst_id = ensure_tag(conn, dst_clean, kind=k)
     src_id = src_row["id"]
 
     rows = conn.execute(
@@ -302,7 +394,7 @@ def merge_tags(conn: sqlite3.Connection, src_name: str, dst_name: str) -> dict[s
             moved += 1
 
     conn.execute("DELETE FROM tags WHERE id = ?", (src_id,))
-    return {"action": "merged", "src_name": src_clean, "dst_name": dst_clean, "affected_docs": moved}
+    return {"action": "merged", "src_name": src_clean, "dst_name": dst_clean, "kind": k, "affected_docs": moved}
 
 
 def rebuild_page_fts(conn: sqlite3.Connection, page_id: int) -> None:
@@ -384,7 +476,6 @@ def build_fts_query(raw_query: str, lang: str = "all") -> str:
     for part in parts:
         has_cjk = bool(_CJK_RE.search(part))
         if has_cjk:
-            # 拆出 CJK bigrams（AND 組合以確保包含完整片語）
             cjk_tokens: list[str] = []
             for seg in re.split(r"([\u4e00-\u9fff\u3400-\u4dbf]+)", part):
                 if not seg:
@@ -418,11 +509,12 @@ def search_blocks(
     query: str,
     *,
     tag: str | None = None,
+    tag_kind: str | None = None,
     doc_id: int | None = None,
     lang: str = "all",
     limit: int = 50,
 ) -> list[dict[str, Any]]:
-    """使用 SQLite FTS5 執行中英文全文檢索；必要時補做 LIKE 精準比對過濾長中文片語。"""
+    """使用 SQLite FTS5 執行中英文全文檢索；支援依標籤與標籤類別（curated／folder）篩選。"""
     q = query.strip()
     if not q:
         return []
@@ -435,16 +527,28 @@ def search_blocks(
         where_extra.append("p.document_id = ?")
         params.append(doc_id)
     if tag:
-        where_extra.append(
-            """
-            EXISTS (
-                SELECT 1 FROM document_tags dt
-                JOIN tags t ON t.id = dt.tag_id
-                WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ?
+        if tag_kind and tag_kind in VALID_TAG_KINDS:
+            where_extra.append(
+                """
+                EXISTS (
+                    SELECT 1 FROM document_tags dt
+                    JOIN tags t ON t.id = dt.tag_id
+                    WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ? AND t.kind = ?
+                )
+                """
             )
-            """
-        )
-        params.append(tag)
+            params.extend([tag, tag_kind])
+        else:
+            where_extra.append(
+                """
+                EXISTS (
+                    SELECT 1 FROM document_tags dt
+                    JOIN tags t ON t.id = dt.tag_id
+                    WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ?
+                )
+                """
+            )
+            params.append(tag)
 
     rows: list[sqlite3.Row] = []
     if fts_expr:
@@ -479,7 +583,6 @@ def search_blocks(
         except sqlite3.OperationalError:
             rows = []
 
-    # 若 FTS5 無命中（例如特殊符號或單一中文字串），退回 LIKE 精準子字串掃描
     if not rows:
         like_pat = f"%{q}%"
         like_cond = (
@@ -517,7 +620,6 @@ def search_blocks(
         """
         rows = conn.execute(sql, [*like_params, *params, limit]).fetchall()
 
-    # 對純中文長詞（>=3 字）優先排列完整子字串命中，避免 bigram 跨詞假命中排到前面
     q_lower = q.lower()
     exact_hits: list[dict[str, Any]] = []
     fuzzy_hits: list[dict[str, Any]] = []

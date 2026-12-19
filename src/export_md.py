@@ -158,7 +158,8 @@ def _format_block(block_type: str, text: str) -> str:
 
 def _render_doc_markdown(
     doc: dict[str, Any],
-    tags: list[str],
+    curated_tags: list[str],
+    folder_tags: list[str],
     pages: list[dict[str, Any]],
     blocks_by_page: dict[int, list[dict[str, Any]]],
     lang: str,
@@ -174,12 +175,18 @@ def _render_doc_markdown(
         f"page_count: {doc['page_count']}",
         f"lang: {lang}",
     ]
-    if tags:
+    if curated_tags:
         lines.append("tags:")
-        for t in tags:
+        for t in curated_tags:
             lines.append(f"  - {_yaml_escape(t)}")
     else:
         lines.append("tags: []")
+    if folder_tags:
+        lines.append("folder_tags:")
+        for t in folder_tags:
+            lines.append(f"  - {_yaml_escape(t)}")
+    else:
+        lines.append("folder_tags: []")
     lines.append("---")
     lines.append("")
     lines.append(f"# {code} {doc['title']}")
@@ -222,18 +229,22 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
         ).fetchall()
     ]
 
-    tag_map: dict[int, list[str]] = {d["id"]: [] for d in docs}
+    curated_map: dict[int, list[str]] = {d["id"]: [] for d in docs}
+    folder_map: dict[int, list[str]] = {d["id"]: [] for d in docs}
     for r in conn.execute(
         """
-        SELECT dt.document_id, t.name
+        SELECT dt.document_id, t.name, t.kind
         FROM document_tags dt
         JOIN tags t ON t.id = dt.tag_id
         WHERE dt.removed = 0
-        ORDER BY dt.document_id, t.name
+        ORDER BY dt.document_id, t.kind, t.name
         """
     ).fetchall():
-        if r["document_id"] in tag_map:
-            tag_map[r["document_id"]].append(r["name"])
+        if r["document_id"] in curated_map:
+            if r["kind"] == "curated":
+                curated_map[r["document_id"]].append(r["name"])
+            else:
+                folder_map[r["document_id"]].append(r["name"])
 
     target_set = set(doc_ids) if doc_ids is not None else {d["id"] for d in docs}
     written_docs = 0
@@ -242,22 +253,24 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
     index_lines = [
         "# 文件總目錄（INDEX）",
         "",
-        "本目錄由 `db/archive.sqlite` 自動衍生，供檢索與 AI Agent 快速導覽；標籤調整後可秒速重建，檔名不綁定標籤。",
+        "本目錄由 `db/archive.sqlite` 自動衍生，供檢索與 AI Agent 快速導覽；標籤區分「正式歸類標籤」與「原資料夾標籤」，調整後可秒速重建且檔名不綁定標籤。",
         "",
-        "| Doc ID | 標題 | 頁數 | 標籤 | 原路徑 | 英文檔 | 繁中檔 |",
-        "|---|---|---:|---|---|---|---|",
+        "| Doc ID | 標題 | 頁數 | 正式歸類標籤 | 原資料夾標籤 | 原路徑 | 英文檔 | 繁中檔 |",
+        "|---|---|---:|---|---|---|---|---|",
     ]
 
     for doc in docs:
         did = doc["id"]
         fname = doc_filename(did, doc["title"])
         valid_filenames.add(fname)
-        tags = tag_map.get(did, [])
-        tags_str = ", ".join(t.replace("|", "\\|") for t in tags) if tags else "—"
+        c_tags = curated_map.get(did, [])
+        f_tags = folder_map.get(did, [])
+        c_str = ", ".join(t.replace("|", "\\|") for t in c_tags) if c_tags else "—"
+        f_str = ", ".join(t.replace("|", "\\|") for t in f_tags) if f_tags else "—"
         title_esc = doc["title"].replace("|", "\\|")
         path_esc = doc["source_rel_path"].replace("|", "\\|")
         index_lines.append(
-            f"| `D{did:04d}` | {title_esc} | {doc['page_count']} | {tags_str} | `{path_esc}` | [en/{fname}](en/{fname}) | [zh/{fname}](zh/{fname}) |"
+            f"| `D{did:04d}` | {title_esc} | {doc['page_count']} | {c_str} | {f_str} | `{path_esc}` | [en/{fname}](en/{fname}) | [zh/{fname}](zh/{fname}) |"
         )
 
         if did not in target_set:
@@ -284,8 +297,8 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
             ).fetchall():
                 blocks_by_page.setdefault(b["page_id"], []).append(dict(b))
 
-        (en_dir / fname).write_text(_render_doc_markdown(doc, tags, pages, blocks_by_page, "en"), encoding="utf-8")
-        (zh_dir / fname).write_text(_render_doc_markdown(doc, tags, pages, blocks_by_page, "zh"), encoding="utf-8")
+        (en_dir / fname).write_text(_render_doc_markdown(doc, c_tags, f_tags, pages, blocks_by_page, "en"), encoding="utf-8")
+        (zh_dir / fname).write_text(_render_doc_markdown(doc, c_tags, f_tags, pages, blocks_by_page, "zh"), encoding="utf-8")
         written_docs += 1
 
     # 全量重建時清理已失效的舊檔名

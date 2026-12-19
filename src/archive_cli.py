@@ -54,8 +54,19 @@ def cmd_stats(args: argparse.Namespace) -> int:
     edited = conn.execute(
         "SELECT COUNT(*) FROM blocks WHERE text_zh_edited IS NOT NULL AND text_zh_edited != ''"
     ).fetchone()[0]
-    active_tags = conn.execute(
-        "SELECT COUNT(DISTINCT tag_id) FROM document_tags WHERE removed = 0"
+    curated_tags = conn.execute(
+        """
+        SELECT COUNT(DISTINCT dt.tag_id)
+        FROM document_tags dt JOIN tags t ON t.id = dt.tag_id
+        WHERE dt.removed = 0 AND t.kind = 'curated'
+        """
+    ).fetchone()[0]
+    folder_tags = conn.execute(
+        """
+        SELECT COUNT(DISTINCT dt.tag_id)
+        FROM document_tags dt JOIN tags t ON t.id = dt.tag_id
+        WHERE dt.removed = 0 AND t.kind = 'folder'
+        """
     ).fetchone()[0]
     glossary = conn.execute("SELECT COUNT(*) FROM glossary").fetchone()[0]
     conn.close()
@@ -69,7 +80,9 @@ def cmd_stats(args: argparse.Namespace) -> int:
         "translate_done_pages": trans_done,
         "blocks": blocks,
         "edited_blocks": edited,
-        "active_tags": active_tags,
+        "active_tags": curated_tags + folder_tags,
+        "curated_tags": curated_tags,
+        "folder_tags": folder_tags,
         "glossary_terms": glossary,
         "docs_md_exists": (md_dir / "INDEX.md").exists(),
         "docs_md_dir": str(md_dir),
@@ -79,7 +92,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
         print(f"資料目錄：{d['data_root']}")
         print(f"文件數　：{d['documents']} 份（{d['pages']} 頁；OCR 完成 {d['ocr_done_pages']}、翻譯完成 {d['translate_done_pages']}）")
         print(f"文字區塊：{d['blocks']} 塊（人工修訂 {d['edited_blocks']} 塊）")
-        print(f"啟用標籤：{d['active_tags']} 個；專有名詞：{d['glossary_terms']} 筆")
+        print(f"啟用標籤：正式歸類 {d['curated_tags']} 個、原資料夾 {d['folder_tags']} 個；專有名詞：{d['glossary_terms']} 筆")
         print(f"docs_md ：{'已匯出' if d['docs_md_exists'] else '尚未匯出'}（{d['docs_md_dir']}）")
 
     _print_output(data, args.json, fmt)
@@ -88,25 +101,41 @@ def cmd_stats(args: argparse.Namespace) -> int:
 
 def cmd_tags(args: argparse.Namespace) -> int:
     conn = connect(args.data_root / "db" / "archive.sqlite")
-    sql = """
-        SELECT t.id, t.name,
+    where = []
+    params: list[Any] = []
+    if args.kind != "all":
+        where.append("t.kind = ?")
+        params.append(args.kind)
+    sql = f"""
+        SELECT t.id, t.name, t.kind,
                COUNT(CASE WHEN dt.removed = 0 THEN 1 END) AS doc_count
         FROM tags t
         LEFT JOIN document_tags dt ON dt.tag_id = t.id
+        {('WHERE ' + ' AND '.join(where)) if where else ''}
         GROUP BY t.id
     """
     if not args.all:
         sql += " HAVING doc_count > 0"
-    sql += " ORDER BY doc_count DESC, t.name ASC"
-    rows = [dict(r) for r in conn.execute(sql).fetchall()]
+    sql += " ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, doc_count DESC, t.name ASC"
+    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
     conn.close()
 
     def fmt(items: list[dict[str, Any]]) -> None:
         if not items:
             print("（無標籤）")
             return
-        for r in items:
-            print(f"  [{r['doc_count']:>3} 份] {r['name']}")
+        curated = [r for r in items if r["kind"] == "curated"]
+        folder = [r for r in items if r["kind"] == "folder"]
+        if curated:
+            print("【正式歸類標籤】")
+            for r in curated:
+                print(f"  [{r['doc_count']:>3} 份] {r['name']}")
+        if folder:
+            if curated:
+                print()
+            print("【原資料夾標籤】")
+            for r in folder:
+                print(f"  [{r['doc_count']:>3} 份] {r['name']}")
 
     _print_output(rows, args.json, fmt)
     return 0
@@ -117,16 +146,28 @@ def cmd_docs(args: argparse.Namespace) -> int:
     where = []
     params: list[Any] = []
     if args.tag:
-        where.append(
-            """
-            EXISTS (
-                SELECT 1 FROM document_tags dt
-                JOIN tags t ON t.id = dt.tag_id
-                WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ?
+        if args.tag_kind != "all":
+            where.append(
+                """
+                EXISTS (
+                    SELECT 1 FROM document_tags dt
+                    JOIN tags t ON t.id = dt.tag_id
+                    WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ? AND t.kind = ?
+                )
+                """
             )
-            """
-        )
-        params.append(args.tag)
+            params.extend([args.tag, args.tag_kind])
+        else:
+            where.append(
+                """
+                EXISTS (
+                    SELECT 1 FROM document_tags dt
+                    JOIN tags t ON t.id = dt.tag_id
+                    WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ?
+                )
+                """
+            )
+            params.append(args.tag)
     if args.collection:
         where.append("d.collection = ?")
         params.append(args.collection)
@@ -144,17 +185,19 @@ def cmd_docs(args: argparse.Namespace) -> int:
     for d in docs:
         trows = conn.execute(
             """
-            SELECT t.name, dt.source
+            SELECT t.name, t.kind, dt.source
             FROM document_tags dt
             JOIN tags t ON t.id = dt.tag_id
             WHERE dt.document_id = ? AND dt.removed = 0
-            ORDER BY t.name
+            ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, t.name
             """,
             (d["id"],),
         ).fetchall()
         fname = doc_filename(d["id"], d["title"])
         d["doc_code"] = f"D{d['id']:04d}"
-        d["tags"] = [r["name"] for r in trows]
+        d["curated_tags"] = [r["name"] for r in trows if r["kind"] == "curated"]
+        d["folder_tags"] = [r["name"] for r in trows if r["kind"] == "folder"]
+        d["tags"] = d["curated_tags"] + d["folder_tags"]
         d["en_md"] = f"docs_md/en/{fname}"
         d["zh_md"] = f"docs_md/zh/{fname}"
     conn.close()
@@ -164,9 +207,11 @@ def cmd_docs(args: argparse.Namespace) -> int:
             print("（查無符合條件的文件）")
             return
         for d in items:
-            tags_s = " / ".join(d["tags"]) if d["tags"] else "（無標籤）"
+            c_s = " / ".join(d["curated_tags"]) if d["curated_tags"] else "（無）"
+            f_s = " / ".join(d["folder_tags"]) if d["folder_tags"] else "（無）"
             print(f"{d['doc_code']}  ({d['page_count']}頁)  {d['title']}")
-            print(f"       標籤：{tags_s}")
+            print(f"       正式歸類：{c_s}")
+            print(f"       原資料夾：{f_s}")
             print(f"       檔案：{d['zh_md']}  |  {d['en_md']}")
 
     _print_output(docs, args.json, fmt)
@@ -180,6 +225,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         conn,
         args.query,
         tag=args.tag,
+        tag_kind=None if args.tag_kind == "all" else args.tag_kind,
         doc_id=doc_id,
         lang=args.lang,
         limit=args.limit,
@@ -228,11 +274,11 @@ def cmd_show(args: argparse.Namespace) -> int:
         dict(r)
         for r in conn.execute(
             """
-            SELECT t.name, dt.source
+            SELECT t.name, t.kind, dt.source
             FROM document_tags dt
             JOIN tags t ON t.id = dt.tag_id
             WHERE dt.document_id = ? AND dt.removed = 0
-            ORDER BY t.name
+            ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, t.name
             """,
             (did,),
         ).fetchall()
@@ -281,7 +327,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 
     def fmt(d: dict[str, Any]) -> None:
         print(f"# {d['doc_code']} {d['title']} ({d['page_count']} 頁)")
-        tag_str = ", ".join(f"{t['name']}({t['source']})" for t in d["tags"]) or "無"
+        tag_str = ", ".join(f"{t['name']}({t['kind']}/{t['source']})" for t in d["tags"]) or "無"
         print(f"標籤：{tag_str}")
         print(f"原路徑：{d['source_rel_path']}\n")
         for p in d["pages"]:
@@ -320,11 +366,11 @@ def cmd_tag(args: argparse.Namespace) -> int:
             dict(r)
             for r in conn.execute(
                 """
-                SELECT t.name, dt.source, dt.removed, dt.updated_at
+                SELECT t.name, t.kind, dt.source, dt.removed, dt.updated_at
                 FROM document_tags dt
                 JOIN tags t ON t.id = dt.tag_id
                 WHERE dt.document_id = ?
-                ORDER BY dt.removed ASC, t.name ASC
+                ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, dt.removed ASC, t.name ASC
                 """,
                 (did,),
             ).fetchall()
@@ -334,8 +380,9 @@ def cmd_tag(args: argparse.Namespace) -> int:
         def fmt_list(items: list[dict[str, Any]]) -> None:
             print(f"D{did:04d} 標籤狀態：")
             for r in items:
-                status = "已人工移除" if r["removed"] else "啟用"
-                print(f"  - {r['name']}  [{r['source']} / {status}]")
+                k_lbl = "正式歸類" if r["kind"] == "curated" else "原資料夾"
+                status = "已移除" if r["removed"] else "啟用"
+                print(f"  - [{k_lbl}] {r['name']}  ({r['source']} / {status})")
 
         _print_output(rows, args.json, fmt_list)
         return 0
@@ -343,17 +390,17 @@ def cmd_tag(args: argparse.Namespace) -> int:
     sync_doc_ids: list[int] | None = None
     if args.tag_cmd == "add":
         did = parse_doc_id(args.doc_ref)
-        res = add_manual_tag(conn, did, args.tag_name)
+        res = add_manual_tag(conn, did, args.tag_name, kind=args.kind)
         sync_doc_ids = [did]
     elif args.tag_cmd == "remove":
         did = parse_doc_id(args.doc_ref)
-        ok = remove_manual_tag(conn, did, args.tag_name)
-        res = {"document_id": did, "tag": args.tag_name, "removed": ok}
+        ok = remove_manual_tag(conn, did, args.tag_name, kind=args.kind)
+        res = {"document_id": did, "tag": args.tag_name, "kind": args.kind, "removed": ok}
         sync_doc_ids = [did]
     elif args.tag_cmd == "rename":
-        res = rename_tag(conn, args.old_name, args.new_name)
+        res = rename_tag(conn, args.old_name, args.new_name, kind=args.kind)
     elif args.tag_cmd == "merge":
-        res = merge_tags(conn, args.src_name, args.dst_name)
+        res = merge_tags(conn, args.src_name, args.dst_name, kind=args.kind)
     else:
         conn.close()
         return 2
@@ -439,12 +486,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats = sub.add_parser("stats", parents=[common], help="顯示資料庫與 docs_md 總覽統計")
     p_stats.set_defaults(func=cmd_stats)
 
-    p_tags = sub.add_parser("tags", parents=[common], help="列出所有標籤與文件數")
+    p_tags = sub.add_parser("tags", parents=[common], help="列出所有標籤與文件數（分正式歸類與原資料夾兩類）")
+    p_tags.add_argument("--kind", choices=["all", "curated", "folder"], default="all")
     p_tags.add_argument("--all", action="store_true", help="包含目前 0 份文件的空標籤")
     p_tags.set_defaults(func=cmd_tags)
 
     p_docs = sub.add_parser("docs", parents=[common], help="列出文件清單（支援標籤篩選）")
     p_docs.add_argument("--tag", default=None)
+    p_docs.add_argument("--tag-kind", choices=["all", "curated", "folder"], default="all")
     p_docs.add_argument("--collection", default=None)
     p_docs.add_argument("--limit", type=int, default=100)
     p_docs.set_defaults(func=cmd_docs)
@@ -452,6 +501,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_search = sub.add_parser("search", parents=[common], help="SQLite FTS5 中英文全文檢索")
     p_search.add_argument("query", help="檢索關鍵字（中文或英文）")
     p_search.add_argument("--tag", default=None)
+    p_search.add_argument("--tag-kind", choices=["all", "curated", "folder"], default="all")
     p_search.add_argument("--doc", default=None, help="限定文件編號（如 1 或 D0001）")
     p_search.add_argument("--lang", choices=["all", "zh", "en"], default="all")
     p_search.add_argument("--limit", type=int, default=30)
@@ -463,34 +513,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_show.add_argument("--lang", choices=["zh", "en", "both"], default="zh")
     p_show.set_defaults(func=cmd_show)
 
-    p_tag = sub.add_parser("tag", parents=[common], help="管理文件標籤（新增／移除／改名／合併）")
+    p_tag = sub.add_parser("tag", parents=[common], help="管理文件標籤（預設操作正式歸類標籤 curated）")
     tag_sub = p_tag.add_subparsers(dest="tag_cmd", required=True)
 
-    pt_list = tag_sub.add_parser("list", parents=[common], help="檢視文件標籤與來源")
+    pt_list = tag_sub.add_parser("list", parents=[common], help="檢視文件標籤與類別")
     pt_list.add_argument("doc_ref")
     pt_list.set_defaults(func=cmd_tag)
 
-    pt_add = tag_sub.add_parser("add", parents=[common], help="人工新增文件標籤")
+    pt_add = tag_sub.add_parser("add", parents=[common], help="新增文件標籤（預設正式歸類 curated）")
     pt_add.add_argument("doc_ref")
     pt_add.add_argument("tag_name")
+    pt_add.add_argument("--kind", choices=["curated", "folder"], default="curated")
     pt_add.add_argument("--no-sync-md", action="store_true")
     pt_add.set_defaults(func=cmd_tag)
 
-    pt_rm = tag_sub.add_parser("remove", parents=[common], help="人工移除文件標籤（防重掃還原）")
+    pt_rm = tag_sub.add_parser("remove", parents=[common], help="移除文件標籤（防重掃還原）")
     pt_rm.add_argument("doc_ref")
     pt_rm.add_argument("tag_name")
+    pt_rm.add_argument("--kind", choices=["curated", "folder"], default=None)
     pt_rm.add_argument("--no-sync-md", action="store_true")
     pt_rm.set_defaults(func=cmd_tag)
 
-    pt_ren = tag_sub.add_parser("rename", parents=[common], help="全域改名標籤")
+    pt_ren = tag_sub.add_parser("rename", parents=[common], help="同類別內全域改名標籤（預設正式歸類）")
     pt_ren.add_argument("old_name")
     pt_ren.add_argument("new_name")
+    pt_ren.add_argument("--kind", choices=["curated", "folder"], default="curated")
     pt_ren.add_argument("--no-sync-md", action="store_true")
     pt_ren.set_defaults(func=cmd_tag)
 
-    pt_mrg = tag_sub.add_parser("merge", parents=[common], help="合併兩個標籤")
+    pt_mrg = tag_sub.add_parser("merge", parents=[common], help="同類別內合併兩個標籤（預設正式歸類）")
     pt_mrg.add_argument("src_name")
     pt_mrg.add_argument("dst_name")
+    pt_mrg.add_argument("--kind", choices=["curated", "folder"], default="curated")
     pt_mrg.add_argument("--no-sync-md", action="store_true")
     pt_mrg.set_defaults(func=cmd_tag)
 

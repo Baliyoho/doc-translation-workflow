@@ -4,8 +4,10 @@
   const state = {
     stats: null,
     tags: [],
+    curatedTags: [],
+    folderTags: [],
     documents: [],
-    activeTag: null,
+    activeTag: null, // { name: string, kind: "curated" | "folder" } | null
     navMode: "tags", // "tags" | "tree"
     searchQuery: "",
     searchLang: "all",
@@ -209,6 +211,8 @@
     ]);
     state.stats = stats;
     state.tags = tagsRes.tags || [];
+    state.curatedTags = tagsRes.curated || state.tags.filter((t) => t.kind === "curated");
+    state.folderTags = tagsRes.folder || state.tags.filter((t) => t.kind !== "curated");
     state.documents = docsRes.documents || [];
     renderStats();
     renderTagCloud();
@@ -228,8 +232,13 @@
     ]);
     state.stats = stats;
     state.tags = tagsRes.tags || [];
+    state.curatedTags = tagsRes.curated || state.tags.filter((t) => t.kind === "curated");
+    state.folderTags = tagsRes.folder || state.tags.filter((t) => t.kind !== "curated");
     state.documents = docsRes.documents || [];
-    if (state.activeTag && !state.tags.some((t) => t.name === state.activeTag)) {
+    if (
+      state.activeTag &&
+      !state.tags.some((t) => t.name === state.activeTag.name && t.kind === state.activeTag.kind)
+    ) {
       state.activeTag = null;
     }
     renderStats();
@@ -250,6 +259,8 @@
     }
     els.tagCloud.style.display = "flex";
 
+    const topRow = document.createElement("div");
+    topRow.className = "tag-chip-row";
     const all = document.createElement("span");
     all.className = "tag-chip" + (!state.activeTag ? " active" : "");
     all.textContent = `全部 (${state.documents.length})`;
@@ -259,21 +270,41 @@
       renderSidebarList();
       if (state.searchQuery.trim()) runSearch();
     };
-    els.tagCloud.appendChild(all);
+    topRow.appendChild(all);
+    els.tagCloud.appendChild(topRow);
 
-    for (const t of state.tags) {
-      const el = document.createElement("span");
-      el.className = "tag-chip" + (state.activeTag === t.name ? " active" : "");
-      el.textContent = `${t.name} (${t.doc_count})`;
-      el.title = `${t.name}（${t.doc_count} 份文件）`;
-      el.onclick = () => {
-        state.activeTag = state.activeTag === t.name ? null : t.name;
-        renderTagCloud();
-        renderSidebarList();
-        if (state.searchQuery.trim()) runSearch();
-      };
-      els.tagCloud.appendChild(el);
-    }
+    const buildGroup = (title, items, kind) => {
+      const grp = document.createElement("div");
+      const hd = document.createElement("div");
+      hd.className = "tag-group-title";
+      hd.textContent = title;
+      grp.appendChild(hd);
+      const row = document.createElement("div");
+      row.className = "tag-chip-row";
+      if (!items.length) {
+        row.innerHTML = '<span class="muted" style="font-size:11px;">尚未建立</span>';
+      } else {
+        for (const t of items) {
+          const isAct = state.activeTag && state.activeTag.name === t.name && state.activeTag.kind === kind;
+          const el = document.createElement("span");
+          el.className = `tag-chip kind-${kind}` + (isAct ? " active" : "");
+          el.textContent = `${t.name} (${t.doc_count})`;
+          el.title = `${t.name}（${t.doc_count} 份文件）`;
+          el.onclick = () => {
+            state.activeTag = isAct ? null : { name: t.name, kind };
+            renderTagCloud();
+            renderSidebarList();
+            if (state.searchQuery.trim()) runSearch();
+          };
+          row.appendChild(el);
+        }
+      }
+      grp.appendChild(row);
+      els.tagCloud.appendChild(grp);
+    };
+
+    buildGroup("正式歸類標籤", state.curatedTags, "curated");
+    buildGroup("原資料夾標籤", state.folderTags, "folder");
   }
 
   function renderSidebarList() {
@@ -304,7 +335,7 @@
 
     const filtered = state.documents.filter((d) => {
       if (!state.activeTag) return true;
-      return d.tags.some((t) => t.name === state.activeTag);
+      return d.tags.some((t) => t.name === state.activeTag.name && t.kind === state.activeTag.kind);
     });
 
     if (filtered.length === 0) {
@@ -561,8 +592,12 @@
     const page = state.currentPageData;
     const imgLocation = (page && page.media_rel_path) ? page.media_rel_path : doc.source_rel_path;
 
-    const activeTags = doc.tags.filter((t) => !t.removed);
-    const removedTags = doc.tags.filter((t) => t.removed);
+    const activeCurated = doc.tags.filter((t) => t.kind === "curated" && !t.removed);
+    const removedCurated = doc.tags.filter((t) => t.kind === "curated" && t.removed);
+    const activeFolder = doc.tags.filter((t) => t.kind === "folder" && !t.removed);
+    const removedFolder = doc.tags.filter((t) => t.kind === "folder" && t.removed);
+    const curatedNameSet = new Set(activeCurated.map((t) => t.name));
+
     els.inspBody.innerHTML = `
       <div class="card">
         <div class="muted">頁數：${doc.page_count} 頁</div>
@@ -572,90 +607,153 @@
       </div>
 
       <div class="card">
-        <div class="card-head"><span>文件標籤（不影響 OCR／譯文）</span></div>
-        <div id="activeTagsBox">
+        <div class="card-head"><span>正式歸類標籤</span></div>
+        <div>
           ${
-            activeTags.length
-              ? activeTags
+            activeCurated.length
+              ? activeCurated
                   .map(
                     (t) => `
                 <div class="tag-row">
                   <div class="tag-row-left">
-                    <span class="pill src-${esc(t.source)}">${esc(t.source)}</span>
+                    <span class="pill src-manual">正式</span>
                     <span>${esc(t.name)}</span>
                   </div>
-                  <button class="small danger" data-rm-tag="${esc(t.name)}" type="button">移除</button>
+                  <div class="tag-row-actions">
+                    <button class="small danger" data-rm-tag="${esc(t.name)}" data-rm-kind="curated" type="button">移除</button>
+                  </div>
                 </div>`
                   )
                   .join("")
-              : '<div class="muted">目前無啟用標籤</div>'
+              : '<div class="muted">尚未指定正式歸類標籤</div>'
           }
         </div>
-        <form id="addTagForm" class="inline-form">
-          <input id="newTagInput" type="text" placeholder="輸入新標籤名稱…" list="allTagsDatalist" required />
-          <datalist id="allTagsDatalist">
-            ${state.tags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
+        <form id="addCuratedForm" class="inline-form">
+          <input id="newCuratedInput" type="text" placeholder="新增正式歸類標籤…" list="curatedTagsDatalist" required />
+          <datalist id="curatedTagsDatalist">
+            ${state.curatedTags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
           </datalist>
           <button class="primary" type="submit">新增</button>
         </form>
         ${
-          removedTags.length
-            ? `<div style="margin-top:10px;">
-                 <div class="muted" style="font-size:11px;margin-bottom:4px;">已人工移除（重掃不會還原，點選可復原）：</div>
-                 ${removedTags
+          removedCurated.length
+            ? `<div style="margin-top:8px;">
+                 <div class="muted" style="font-size:11px;margin-bottom:4px;">已移除的正式標籤（點選可復原）：</div>
+                 ${removedCurated
                    .map(
                      (t) =>
-                       `<button class="small" style="margin:2px;" data-restore-tag="${esc(t.name)}" type="button">＋ 復原：${esc(t.name)}</button>`
+                       `<button class="small" style="margin:2px;" data-restore-tag="${esc(t.name)}" data-restore-kind="curated" type="button">＋ ${esc(t.name)}</button>`
                    )
                    .join("")}
                </div>`
             : ""
         }
+        <details class="collapse-box">
+          <summary>全域改名／合併正式歸類標籤</summary>
+          <form id="renameTagForm" class="inline-form" style="flex-direction:column;margin-top:8px;">
+            <input id="renameOldInput" type="text" placeholder="原正式標籤名稱…" list="curatedTagsDatalist" required />
+            <input id="renameNewInput" type="text" placeholder="新名稱（已存在則合併）…" required />
+            <button type="submit">套用改名／合併</button>
+          </form>
+        </details>
       </div>
 
       <div class="card">
-        <div class="card-head"><span>全域標籤調整與 docs_md 同步</span></div>
-        <form id="renameTagForm" class="inline-form" style="flex-direction:column;">
-          <input id="renameOldInput" type="text" placeholder="原標籤名稱…" list="allTagsDatalist" required />
-          <input id="renameNewInput" type="text" placeholder="新名稱（若已存在則自動合併）…" required />
-          <button type="submit">改名／合併標籤</button>
-        </form>
+        <div class="card-head"><span>原資料夾標籤</span></div>
+        <div>
+          ${
+            activeFolder.length
+              ? activeFolder
+                  .map(
+                    (t) => `
+                <div class="tag-row">
+                  <div class="tag-row-left">
+                    <span class="pill src-folder">資料夾</span>
+                    <span>${esc(t.name)}</span>
+                  </div>
+                  <div class="tag-row-actions">
+                    ${
+                      curatedNameSet.has(t.name)
+                        ? ""
+                        : `<button class="small" data-promote-tag="${esc(t.name)}" type="button" title="複製為正式歸類標籤">＋正式</button>`
+                    }
+                    <button class="small danger" data-rm-tag="${esc(t.name)}" data-rm-kind="folder" type="button">隱藏</button>
+                  </div>
+                </div>`
+                  )
+                  .join("")
+              : '<div class="muted">無原資料夾標籤</div>'
+          }
+        </div>
+        ${
+          removedFolder.length
+            ? `<div style="margin-top:8px;">
+                 <div class="muted" style="font-size:11px;margin-bottom:4px;">已隱藏的原資料夾標籤（重掃不會還原）：</div>
+                 ${removedFolder
+                   .map(
+                     (t) =>
+                       `<button class="small" style="margin:2px;" data-restore-tag="${esc(t.name)}" data-restore-kind="folder" type="button">＋ 復原：${esc(t.name)}</button>`
+                   )
+                   .join("")}
+               </div>`
+            : ""
+        }
         <div class="row-actions">
-          <button id="exportMdBtn" class="small" type="button">立即重建 docs_md/</button>
+          <button id="exportMdBtn" class="small" type="button">重建 docs_md/</button>
         </div>
       </div>
     `;
 
-    document.getElementById("addTagForm").onsubmit = async (e) => {
+    document.getElementById("addCuratedForm").onsubmit = async (e) => {
       e.preventDefault();
-      const inp = document.getElementById("newTagInput");
+      const inp = document.getElementById("newCuratedInput");
       const name = inp.value.trim();
       if (!name) return;
       try {
         await api(`/api/documents/${doc.id}/tags`, {
           method: "POST",
-          body: JSON.stringify({ name }),
+          body: JSON.stringify({ name, kind: "curated" }),
         });
         state.currentDoc = await api(`/api/documents/${doc.id}`);
         await refreshTagsAndDocs();
         renderInspector();
-        showToast(`已新增標籤「${name}」並同步 docs_md`);
+        showToast(`已新增正式歸類標籤「${name}」`);
       } catch (err) {
         showToast(`失敗：${err.message}`);
       }
     };
 
-    els.inspBody.querySelectorAll("[data-rm-tag]").forEach((btn) => {
+    els.inspBody.querySelectorAll("[data-promote-tag]").forEach((btn) => {
       btn.onclick = async () => {
-        const name = btn.dataset.rmTag;
+        const name = btn.dataset.promoteTag;
         try {
-          await api(`/api/documents/${doc.id}/tags?name=${encodeURIComponent(name)}`, {
-            method: "DELETE",
+          await api(`/api/documents/${doc.id}/tags`, {
+            method: "POST",
+            body: JSON.stringify({ name, kind: "curated" }),
           });
           state.currentDoc = await api(`/api/documents/${doc.id}`);
           await refreshTagsAndDocs();
           renderInspector();
-          showToast(`已移除標籤「${name}」（已標記防重掃還原）`);
+          showToast(`已加入正式歸類標籤「${name}」`);
+        } catch (err) {
+          showToast(`失敗：${err.message}`);
+        }
+      };
+    });
+
+    els.inspBody.querySelectorAll("[data-rm-tag]").forEach((btn) => {
+      btn.onclick = async () => {
+        const name = btn.dataset.rmTag;
+        const kind = btn.dataset.rmKind;
+        try {
+          await api(
+            `/api/documents/${doc.id}/tags?name=${encodeURIComponent(name)}&kind=${encodeURIComponent(kind)}`,
+            { method: "DELETE" }
+          );
+          state.currentDoc = await api(`/api/documents/${doc.id}`);
+          await refreshTagsAndDocs();
+          renderInspector();
+          showToast(kind === "folder" ? `已隱藏原資料夾標籤「${name}」` : `已移除正式標籤「${name}」`);
         } catch (err) {
           showToast(`失敗：${err.message}`);
         }
@@ -665,10 +763,11 @@
     els.inspBody.querySelectorAll("[data-restore-tag]").forEach((btn) => {
       btn.onclick = async () => {
         const name = btn.dataset.restoreTag;
+        const kind = btn.dataset.restoreKind;
         try {
           await api(`/api/documents/${doc.id}/tags`, {
             method: "POST",
-            body: JSON.stringify({ name }),
+            body: JSON.stringify({ name, kind }),
           });
           state.currentDoc = await api(`/api/documents/${doc.id}`);
           await refreshTagsAndDocs();
@@ -688,12 +787,12 @@
       try {
         await api("/api/tags/rename", {
           method: "POST",
-          body: JSON.stringify({ old_name: oldName, new_name: newName }),
+          body: JSON.stringify({ old_name: oldName, new_name: newName, kind: "curated" }),
         });
         state.currentDoc = await api(`/api/documents/${doc.id}`);
         await refreshTagsAndDocs();
         renderInspector();
-        showToast(`已完成標籤改名／合併：${oldName} → ${newName}`);
+        showToast(`已完成正式標籤改名／合併：${oldName} → ${newName}`);
       } catch (err) {
         showToast(`失敗：${err.message}`);
       }
@@ -719,7 +818,10 @@
       return;
     }
     const params = new URLSearchParams({ q, lang: state.searchLang, limit: "80" });
-    if (state.activeTag) params.set("tag", state.activeTag);
+    if (state.activeTag) {
+      params.set("tag", state.activeTag.name);
+      params.set("tag_kind", state.activeTag.kind);
+    }
     try {
       const res = await api(`/api/search?${params.toString()}`);
       state.searchHits = res.hits || [];

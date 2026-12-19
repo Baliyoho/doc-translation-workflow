@@ -201,38 +201,57 @@ def make_handler(ctx: AppContext):
                         dict(r)
                         for r in conn.execute(
                             """
-                            SELECT t.id, t.name,
+                            SELECT t.id, t.name, t.kind,
                                    COUNT(CASE WHEN dt.removed = 0 THEN 1 END) AS doc_count
                             FROM tags t
                             LEFT JOIN document_tags dt ON dt.tag_id = t.id
                             GROUP BY t.id
                             HAVING doc_count > 0
-                            ORDER BY doc_count DESC, t.name ASC
+                            ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, doc_count DESC, t.name ASC
                             """
                         ).fetchall()
                     ]
                     conn.close()
-                    self._send_json({"tags": rows})
+                    self._send_json(
+                        {
+                            "tags": rows,
+                            "curated": [r for r in rows if r["kind"] == "curated"],
+                            "folder": [r for r in rows if r["kind"] == "folder"],
+                        }
+                    )
                     return
 
                 if path == "/api/documents":
                     tag = (qs.get("tag", [""])[0] or "").strip()
+                    tag_kind = (qs.get("tag_kind", [""])[0] or "").strip()
                     q = (qs.get("q", [""])[0] or "").strip()
                     collection = (qs.get("collection", [""])[0] or "").strip()
                     conn = ctx.db()
                     where: list[str] = []
                     params: list[Any] = []
                     if tag:
-                        where.append(
-                            """
-                            EXISTS (
-                                SELECT 1 FROM document_tags dt
-                                JOIN tags t ON t.id = dt.tag_id
-                                WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ?
+                        if tag_kind in ("curated", "folder"):
+                            where.append(
+                                """
+                                EXISTS (
+                                    SELECT 1 FROM document_tags dt
+                                    JOIN tags t ON t.id = dt.tag_id
+                                    WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ? AND t.kind = ?
+                                )
+                                """
                             )
-                            """
-                        )
-                        params.append(tag)
+                            params.extend([tag, tag_kind])
+                        else:
+                            where.append(
+                                """
+                                EXISTS (
+                                    SELECT 1 FROM document_tags dt
+                                    JOIN tags t ON t.id = dt.tag_id
+                                    WHERE dt.document_id = d.id AND dt.removed = 0 AND t.name = ?
+                                )
+                                """
+                            )
+                            params.append(tag)
                     if collection:
                         where.append("d.collection = ?")
                         params.append(collection)
@@ -250,20 +269,25 @@ def make_handler(ctx: AppContext):
                     tag_map: dict[int, list[dict[str, str]]] = {d["id"]: [] for d in docs}
                     for r in conn.execute(
                         """
-                        SELECT dt.document_id, t.name, dt.source
+                        SELECT dt.document_id, t.name, t.kind, dt.source
                         FROM document_tags dt
                         JOIN tags t ON t.id = dt.tag_id
                         WHERE dt.removed = 0
-                        ORDER BY t.name ASC
+                        ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, t.name ASC
                         """
                     ).fetchall():
                         if r["document_id"] in tag_map:
-                            tag_map[r["document_id"]].append({"name": r["name"], "source": r["source"]})
+                            tag_map[r["document_id"]].append(
+                                {"name": r["name"], "kind": r["kind"], "source": r["source"]}
+                            )
                     conn.close()
                     for d in docs:
                         fname = doc_filename(d["id"], d["title"])
+                        d_tags = tag_map.get(d["id"], [])
                         d["doc_code"] = f"D{d['id']:04d}"
-                        d["tags"] = tag_map.get(d["id"], [])
+                        d["tags"] = d_tags
+                        d["curated_tags"] = [t["name"] for t in d_tags if t["kind"] == "curated"]
+                        d["folder_tags"] = [t["name"] for t in d_tags if t["kind"] == "folder"]
                         d["zh_md"] = f"docs_md/zh/{fname}"
                         d["en_md"] = f"docs_md/en/{fname}"
                     self._send_json({"documents": docs})
@@ -290,11 +314,11 @@ def make_handler(ctx: AppContext):
                         dict(r)
                         for r in conn.execute(
                             """
-                            SELECT t.id, t.name, dt.source, dt.removed, dt.updated_at
+                            SELECT t.id, t.name, t.kind, dt.source, dt.removed, dt.updated_at
                             FROM document_tags dt
                             JOIN tags t ON t.id = dt.tag_id
                             WHERE dt.document_id = ?
-                            ORDER BY dt.removed ASC, t.name ASC
+                            ORDER BY CASE t.kind WHEN 'curated' THEN 0 ELSE 1 END, dt.removed ASC, t.name ASC
                             """,
                             (did,),
                         ).fetchall()
@@ -379,6 +403,7 @@ def make_handler(ctx: AppContext):
                 if path == "/api/search":
                     q = (qs.get("q", [""])[0] or "").strip()
                     tag = (qs.get("tag", [""])[0] or "").strip() or None
+                    tag_kind = (qs.get("tag_kind", [""])[0] or "").strip() or None
                     lang = (qs.get("lang", ["all"])[0] or "all").strip()
                     if lang not in ("all", "zh", "en"):
                         lang = "all"
@@ -389,7 +414,7 @@ def make_handler(ctx: AppContext):
                     except ValueError:
                         limit = 60
                     conn = ctx.db()
-                    hits = search_blocks(conn, q, tag=tag, doc_id=doc_id, lang=lang, limit=limit)
+                    hits = search_blocks(conn, q, tag=tag, tag_kind=tag_kind, doc_id=doc_id, lang=lang, limit=limit)
                     conn.close()
                     self._send_json({"query": q, "count": len(hits), "hits": hits})
                     return
@@ -409,6 +434,7 @@ def make_handler(ctx: AppContext):
                 if m_add_tag:
                     did = int(m_add_tag.group(1))
                     name = str(body.get("name", "")).strip()
+                    kind = str(body.get("kind", "curated") or "curated").strip()
                     if not name:
                         self._send_error_json(400, "缺少標籤名稱 name")
                         return
@@ -419,7 +445,7 @@ def make_handler(ctx: AppContext):
                             conn.close()
                             self._send_error_json(404, f"找不到文件 {did}")
                             return
-                        res = add_manual_tag(conn, did, name)
+                        res = add_manual_tag(conn, did, name, kind=kind)
                         conn.commit()
                         conn.close()
                         sync_info = ctx.maybe_sync_md(doc_ids=[did])
@@ -429,9 +455,10 @@ def make_handler(ctx: AppContext):
                 if path == "/api/tags/rename":
                     old_name = str(body.get("old_name", "")).strip()
                     new_name = str(body.get("new_name", "")).strip()
+                    kind = str(body.get("kind", "curated") or "curated").strip()
                     with ctx.write_lock:
                         conn = ctx.db()
-                        res = rename_tag(conn, old_name, new_name)
+                        res = rename_tag(conn, old_name, new_name, kind=kind)
                         conn.commit()
                         conn.close()
                         sync_info = ctx.maybe_sync_md()
@@ -441,9 +468,10 @@ def make_handler(ctx: AppContext):
                 if path == "/api/tags/merge":
                     src_name = str(body.get("src_name", "")).strip()
                     dst_name = str(body.get("dst_name", "")).strip()
+                    kind = str(body.get("kind", "curated") or "curated").strip()
                     with ctx.write_lock:
                         conn = ctx.db()
-                        res = merge_tags(conn, src_name, dst_name)
+                        res = merge_tags(conn, src_name, dst_name, kind=kind)
                         conn.commit()
                         conn.close()
                         sync_info = ctx.maybe_sync_md()
@@ -531,16 +559,17 @@ def make_handler(ctx: AppContext):
                 if m_rm_q or m_rm_p:
                     did = int((m_rm_q or m_rm_p).group(1))
                     name = (qs.get("name", [""])[0] if m_rm_q else unquote(m_rm_p.group(2))).strip()
+                    kind = (qs.get("kind", [""])[0] or "").strip() or None
                     if not name:
                         self._send_error_json(400, "缺少要移除的標籤名稱")
                         return
                     with ctx.write_lock:
                         conn = ctx.db()
-                        ok = remove_manual_tag(conn, did, name)
+                        ok = remove_manual_tag(conn, did, name, kind=kind)
                         conn.commit()
                         conn.close()
                         sync_info = ctx.maybe_sync_md(doc_ids=[did]) if ok else None
-                    self._send_json({"ok": True, "removed": ok, "name": name, "docs_md_sync": sync_info})
+                    self._send_json({"ok": True, "removed": ok, "name": name, "kind": kind, "docs_md_sync": sync_info})
                     return
 
                 self._send_error_json(404, f"未知路徑：{path}")
