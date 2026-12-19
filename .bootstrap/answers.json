@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "kit_version": "2026-12-18.2",
+  "answers": {
+    "PROJECT_NAME": "文檔翻譯工作流",
+    "ONELINER": "將英文歷史檔案經由 OCR、中文翻譯並透過圖形介面閱讀，同時建立標準化的流水線設計、成品格式與儲存方式。",
+    "GH_OWNER": "Baliyoho",
+    "GH_REPO": "doc-translation-workflow",
+    "GH_VISIBILITY": "public",
+    "LANG": "繁體中文",
+    "TZ": "Asia/Taipei",
+    "SECRETS": ".env",
+    "RUNTIME_DIRS": "",
+    "STACK_DIRS": "",
+    "VERIFY_TARGETS": "",
+    "FORBIDDEN_OPS": "",
+    "TODAY": "2026-12-19"
+  }
+}

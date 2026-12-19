@@ -1,0 +1,16 @@
+# source: src/kit v2026-12-18.2 — 權威版在範本，改這裡之前先改範本再同步各專案。
+# Codex 的執行規則：共用規則 6、7 的禁止操作，寫得成「指令開頭」的部分交給 Codex 擋。
+# 只比指令開頭：選項放在後面（git push origin main --force）、用符號寫的（git push origin +main、:分支）、
+# 遠端不叫 origin 的刪分支、git -C／-c、經 script 執行都擋不到，
+# 那些照實記在能力表，仍靠共用規則。只在專案的 .codex/ 被信任時載入。
+# 查一條指令會不會被擋：codex execpolicy check --rules .codex/rules/handoff.rules -- git reset --hard
+# 專案自己的規則寫在同目錄的另一個 .rules 檔，不要改這一份（更新會整份換掉）。
+
+prefix_rule(pattern = ["git", "reset", "--hard"], decision = "forbidden", justification = "共用規則 7：不做 reset --hard")
+prefix_rule(pattern = ["git", "push", ["--force", "-f", "--force-with-lease", "--force-if-includes"]], decision = "forbidden", justification = "共用規則 7：不 force push")
+prefix_rule(pattern = ["git", "branch", ["-d", "-D", "--delete"]], decision = "forbidden", justification = "共用規則 7：不刪分支")
+prefix_rule(pattern = ["git", "push", ["-d", "--delete"]], decision = "forbidden", justification = "共用規則 7：不刪分支")
+prefix_rule(pattern = ["git", "push", "origin", ["-d", "--delete"]], decision = "forbidden", justification = "共用規則 7：不刪分支")
+prefix_rule(pattern = ["git", "stash"], decision = "forbidden", justification = "共用規則 7：不自行 stash")
+prefix_rule(pattern = ["git", "clean", ["-f", "-fd", "-df", "-fx", "-xf", "-fdx", "-xdf", "-dfx", "--force"]], decision = "forbidden", justification = "共用規則 7：不刪除不是你建立的檔案")
+prefix_rule(pattern = ["git", "add", ["-A", "--all", "."]], decision = "forbidden", justification = "共用規則 6：逐檔加入，不用 git add -A 或 git add .")

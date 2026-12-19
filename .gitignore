@@ -1,0 +1,29 @@
+# 祕密與本機檔開始 source: src/kit v2026-12-18.2 — 到下方的結束標記為止由範本管理；專案自己要排除的檔寫在標記外，要改這一段回範本改再同步
+# Credentials (each machine keeps its own local copy)
+.env
+.env.*
+!.env.example
+
+# Runtime state, downloaded backups, and operational data
+data/
+backups/
+persist/
+
+# Local scratch artefacts
+tmp/
+scratch/
+.claude/settings.local.json
+.claude/.bootstrap-version
+__pycache__/
+*.py[cod]
+*.log
+
+# Editor and operating-system metadata
+.DS_Store
+Thumbs.db
+.obsidian/
+# 祕密與本機檔結束
+
+# Interview-specific rules: one Git ignore pattern per line, no Markdown backticks
+.env
+# （RUNTIME_DIRS 尚未指定，見 HANDOFF.md）
