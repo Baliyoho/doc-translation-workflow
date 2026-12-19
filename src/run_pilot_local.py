@@ -216,7 +216,7 @@ def generate_html_viewer(db_path: pathlib.Path, data_root: pathlib.Path) -> path
                     "id": p["id"],
                     "idx": p["page_index"],
                     "file": pathlib.Path(p["media_rel_path"]).name,
-                    "img": "../" + p["cache_rel_path"],
+                    "img": p["cache_rel_path"],
                     "rot": p["rotation"],
                     "dup": bool(p["duplicate_flag"]),
                     "conf": p["avg_confidence"],
@@ -447,7 +447,7 @@ renderPage();
 </body>
 </html>
 """
-    out_path = data_root / "preview" / "index.html"
+    out_path = data_root / "index.html"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8")
     return out_path
@@ -458,10 +458,15 @@ def main() -> None:
     parser.add_argument("--media-root", type=pathlib.Path, default=REPO_ROOT / "test_samples" / "raw")
     parser.add_argument("--data-root", type=pathlib.Path, default=REPO_ROOT / "pilot_data")
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--preview-only", action="store_true", help="只從既有 SQLite 重生 index.html，不重跑 OCR")
     args = parser.parse_args()
 
     t_start = time.time()
     db_path = args.data_root / "db" / "archive.sqlite"
+    if args.preview_only:
+        preview_path = generate_html_viewer(db_path, args.data_root)
+        print(f"已重生互動預覽頁：{preview_path}")
+        return
     if db_path.exists():
         db_path.unlink()
 
