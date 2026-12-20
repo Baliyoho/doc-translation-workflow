@@ -1,6 +1,6 @@
 # 標準化文檔翻譯工作流設計（Workflow Design）
 
-> 最後更新：2026-12-19（資料夾標籤改採真正父子樹 `tags.parent_id`，左欄／右欄／目錄樹明確顯示上層從屬）
+> 最後更新：2026-12-20（確認階段三正式翻譯模型）
 
 本檔記載本專案現行定案的系統設計規格（現況）；各決策的裁定經過與被否決選項見 [docs/history.md](history.md)，專案名詞對照見 [docs/glossary.md](glossary.md)。
 
@@ -52,6 +52,7 @@
    - 直接以轉正 WebP 送入 `gemini-3.8-flash`（`MEDIA_RESOLUTION_HIGH`、`thinkingLevel=LOW`、嚴格 JSON Schema 輸出 `box_2d` 0–1000 座標、語意 `block_type` 與英文原文，表格維持緊湊 HTML `<table>`）。
    - 入庫後處理須加入多欄閱讀順序校正（XY-cut），補齊極密集四欄印刷頁偶發的跨欄跳序；**本機 PaddleOCR-VL-1.8（`PP-DocLayoutV4` ＋ Apple MLX BF16，`src/run_paddle_vl.py`）保留作為零費用離線備援**。
 3. **階段三：歷史語境繁體中文翻譯（`gemini-3.8-flash`，Batch API 5 折）**
+   - 正式翻譯維持使用 `gemini-3.8-flash`。本次評估的本機 Hy-MT3 7B 與 Gemma 4 26B 均不取代階段三。詳見[模型選擇依據與快測限制](rationale.md#stage-3-translation)。
    - 採**純文字、整份邏輯文件跨頁上下文**送批（不含圖片 token），搭配 `src/glossary_seed.json`（及資料庫 `glossary` 表）注入冷戰台美史專有名詞，維持台灣繁體中文公文／史料語氣與 HTML 表格結構保真，依 `(page_id, block_id)` 精準回填每區塊 `text_zh`。
 - **API 接通與實測費用基線**：使用 Google AI Studio（`google-genai` SDK，`GEMINI_API_KEY` 置於本機 `.env`，走 Paid Tier 1 ＋ Batch API 5 折）。依 74 頁實測推估全量 6,464 頁（2026-12-31 前半價促銷期）：OCR 約 USD 21.2 ＋ 純文字翻譯約 USD 17.35 ＝ **合計約 USD 38.55**（2027-01-01 起恢復原價合計約 USD 77）。
 
