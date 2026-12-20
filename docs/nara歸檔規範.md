@@ -1,6 +1,6 @@
 # NARA 歸檔規範 — 著錄層級、編號判讀與史料引用
 
-> 最後更新：2026-12-20（依 NARA 官方資料修訂，區分目錄、實體位置與專案分類）
+> 最後更新：2026-12-20（連結歸類查核指引並補上 UD 409 的證據）
 
 **查到 Box 231，只能確定線索指向某個箱號。** NARA 目錄的著錄最細可到單件（Item），實際查到的最細一筆可能只到系列（Series）。箱子、實體資料夾、單份公文及每張掃描圖都不保證有獨立的單件編號。[官方目錄指南](https://www.archives.gov/research/genealogy/catalog-guide) · [容器欄位定義](https://www.archives.gov/research/catalog/lcdrg/elements/container-id)
 
@@ -111,9 +111,11 @@ NAID 用來辨識目錄中的特定紀錄。先讀該筆的 **Level of Descripti
 
 ### 6.1 現有分類與證據
 
+查核原始影像、解密章、箱單和官方目錄的實際操作，見 [nara-verify 查核指引](../.claude/skills/nara-verify/SKILL.md)。
+
 閱讀器的「NARA分類」以 `RG → Series → Box` 導覽，方便從調卷線索找到文件。最末顯示 Box 是介面設計。右欄修改分類會調整文件的標籤關聯，不能據此認定 NARA 已為該文件建立新的官方著錄。
 
-以 `RG469CTSF BOX231` 為例，可先拆出 `RG 469`、`CTSF` 與 `Box 231`。其中 `CTSF` 是待核對的縮寫。即使[分類程式](../src/nara_classify.py)顯示 `Entry UD 409`，也要用官方系列描述或清冊核實對應關係。這段字串本身無法證明 Entry、資料夾原題、任何層級的 NAID 或箱內文件總數。
+以 `RG469CTSF BOX231` 為例，可先拆出 `RG 469`、`CTSF` 與 `Box 231`。[官方系列 NAID 1742009](https://catalog.archives.gov/id/1742009) 列出 China and Taiwan Subject Files（1948–1961）、HMS/MLR Entry Number `UD 409` 和解密專案號 `NND 917807`。這能核實系列與 Entry 的關係。`CTSF` 是本地縮寫，個別文件是否出自該系列的 Box 231，仍需比對原件、箱標或清冊。
 
 現有分類器可在 `documents.metadata_json` 的 `nara` 物件寫入 `rg`、`rg_name`、`series_code`、`series_name`、`entry`、`box`、`agency_file_no`、`declass_authority`、`source_citation_clue` 及 `inferred_from`。這些欄位可保存推斷線索。解密標記另行保留，不能當作原檔號或 NAID。
 
