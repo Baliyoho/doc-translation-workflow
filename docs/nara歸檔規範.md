@@ -1,94 +1,133 @@
-# NARA 歸檔規範 — 美國國家檔案命名與編號原則
+# NARA 歸檔規範 — 著錄層級、編號判讀與史料引用
 
-> 最後更新：2026-12-20（建立）
+> 最後更新：2026-12-20（依 NARA 官方資料修訂，區分目錄、實體位置與專案分類）
 
-本檔整理美國國家檔案與紀錄管理局（National Archives and Records Administration，NARA；[www.archives.gov](https://www.archives.gov/) 與 [catalog.archives.gov](https://catalog.archives.gov/)）的檔案著錄層級、編號系統、官方引用格式與數位化命名規則，作為本專案解析 NARA 原檔路徑、設計結構化 metadata 與撰寫史料引用的參考依據；本專案自身的資料庫結構與切分規則見 [docs/workflow-design.md](workflow-design.md)。
+**查到 Box 231，只能確定線索指向某個箱號。** NARA 目錄的著錄最細可到單件（Item），實際查到的最細一筆可能只到系列（Series）。箱子、實體資料夾、單份公文及每張掃描圖都不保證有獨立的單件編號。[官方目錄指南](https://www.archives.gov/research/genealogy/catalog-guide) · [容器欄位定義](https://www.archives.gov/research/catalog/lcdrg/elements/container-id)
 
-## 1. 核心檔案學原則
+本檔供判讀美國國家檔案與紀錄管理局（NARA）館藏及撰寫引文。第 1 至 5 節整理官方資料，第 6 節說明本專案的使用方式與欄位建議。現行資料結構見[工作流設計](workflow-design.md)。
 
-NARA 的歸檔結構遵循兩項核心檔案學原則，而非依現代主題統一重編：
+## 1. 先分清楚要找的是什麼
 
-- **來源原則（Provenance / Respect des fonds）**：檔案按**原本產生的聯邦政府機關**分群保存，不跨機關打散重組。
-- **原次序原則（Original Order）**：盡量維持原機關當年使用這批檔案時的排列順序與案卷編號。
+| 研究問題 | 優先查找 | 可確認的事 |
+|---|---|---|
+| 這批資料來自哪裡？ | 建檔機關、Record Group 或 Collection、Series | 來源脈絡與歸檔方式 |
+| 目錄有沒有單獨描述這份文件？ | Catalog 的著錄層級、標題、上層紀錄、NAID | 官方描述涵蓋的範圍 |
+| 到館要調哪一箱？ | 保管館址、RG、系列名稱、Entry、Box、調閱指南 | 實體位置線索 |
+| 如何在箱內找到這份公文？ | 資料夾原題、原機關檔號、日期、作者、收件人 | 區分同箱甚至同日的文件 |
+| 如何回到某一張影像？ | 所屬目錄紀錄、數位物件識別碼、影像順序或頁碼 | 數位副本中的具體位置 |
 
-因此，NARA 並無單一全域流水號，而是由「知識著錄層級」、「線上目錄識別碼」、「實體調卷座標」與「原機關檔號」四套體系並行運作。
+NARA 按來源原則保留建立或管理紀錄的機關脈絡，並盡量維持原來的排列方式。一個 RG 可包含相關機關的紀錄，RG 號也不代表年代。研究者自行建立的主題資料夾不能單獨證明官方系列或原始排列。[NARA 對 Record Group 的說明](https://www.archives.gov/research/guide-fed-records/index-numeric/concept.html)
 
-## 2. 知識著錄層級（Archival Hierarchy）
+## 2. 官方目錄如何分層
 
-線上目錄（National Archives Catalog，`catalog.archives.gov`）採嚴格的「上層包含下層」父子樹模型，每個子節點只有單一直屬父節點並繼承上層脈絡：
-
-| 層級 | 英文名稱 | 定義與角色 | 常見範例 |
-|---|---|---|---|
-| **全宗／檔案群** | **Record Group (RG)**<br>（民間／總統圖書館稱 **Collection**） | 最高行政層級，對應主要聯邦政府機構或獨立單位 | `RG 59`（國務院一般檔案）<br>`RG 84`（駐外使領館）<br>`RG 469`（美國對外援助機構，含 MSA/FOA/ICA）<br>`RG 286`（USAID） |
-| **系列** | **Series** | 同一機關內、按同一套歸檔制度或同一項業務活動累積而成的一組檔案；為 NARA 編目核心骨幹 | *Central Decimal Files, 1955–1959*<br>*Subject Files Relating to Taiwan (Formosa)* |
-| **案卷／檔案夾** | **File Unit** | 系列底下的具體卷宗、資料夾、案卷或裝訂冊；大量文字檔案掃描圖檔常直接掛載於此層 | 特定 Folder 標題、十進位檔號或個案卷 |
-| **單件** | **Item** | 不可再分的單一文件（單封電報、備忘錄、照片、地圖等） | 單張照片或單份電報 |
-
-> 實務上並非所有檔案皆著錄至 `Item` 層；紙本文字檔案常僅編目至 `Series` 或 `File Unit` 層。
-
-## 3. 四類常見編號系統
-
-### 3.1 National Archives Identifier（NAID）— 線上目錄永久識別碼
-
-- 由 `catalog.archives.gov` 自動配發的純數字全站唯一識別碼（舊稱 **ARC Identifier**）。
-- **每一著錄層級各自擁有獨立 NAID**：同一個案卷的 RG、Series、File Unit、Item 與數位物件各對應不同編號。
-- 永久網址固定為 `https://catalog.archives.gov/id/<NAID>`，是線上檢索與數位引用最精準的鍵值。
-
-### 3.2 RG ＋ HMS/MLR Entry Number ＋ Box — 實體調卷座標
-
-在 NARA 實體閱覽室（例如馬里蘭州 College Park 的 Archives II，簡稱 NACP）調閱實體箱件時，依下列三組座標定位：
-
-- **Record Group（RG）**：全宗號。
-- **HMS / MLR Entry Number（條目號）**：NARA 內部館藏管理系統 **HMS**（Holdings Management System，前身為 **MLR** Master Location Register）配發給特定 `Series` 的定位號。
-  - 常見前綴包含 `A1`、`P`、`PI-xxx`（Preliminary Inventory）、`UD`、`UD-WW`、`UD-UP`、`NM`、`NC` 等，代表當初登錄的目錄類型或館內整編批次。
-  - 前綴無需由研究者自行拆解，但對館方系統屬唯一索引，**記錄與引用時須連同前綴完整保留**（例：`Entry A1 1077B`、`Entry UD-UP 39`）。
-- **Box / Container（箱號）與 Folder（資料夾）**：同一組 `RG + Entry` 內由 `Box 1` 起編，跨 Entry 會重複，不可單獨記錄 Box 號。
-
-### 3.3 原機關歸檔編號與 Local Identifier
-
-- **原機關歸檔制度（Agency Filing System）**：常見於冷戰外交與美援史料：
-  - **Central Decimal File**（國務院 1910–1963）：`主題十進位碼/日期`，例 `793.00/5-1258`。
-  - **Subject-Numeric File**（國務院 1963 起）：`類別縮寫 細目 國別`，例 `POL 23-8 CHINAT`。
-  - **Lot Files**：機關業務單位整批移交之專題卷，例 `Lot 60 D 330`。
-- **Local Identifier**：館藏保管單位沿用的舊編碼，常見於靜態照片、地圖與影片特藏（例：`111-SC-12345`、`79-AR-82`）。
-
-### 3.4 Microfilm Publication Number（微捲出版號）
-
-- 早期縮微膠捲化所配發之編號，常見前綴為 `M`（主要公開出版微捲）、`T`（補充或特定調閱微捲）、`A`／`P`，搭配捲號 `Roll`（例：`M1467, Roll 3`）。
-
-## 4. 官方標準引用格式（GIL No. 17）
-
-依 NARA 一般資訊手冊 **General Information Leaflet No. 17**（*Citing Records in the National Archives of the United States*），文字檔案標準引用採**由細到粗、分號分隔**：
+依 [National Archives Catalog 資料模型](https://www.archives.gov/research/data-model)，系列隸屬 Record Group 或 Collection。以下是可能的著錄路徑，實際紀錄可以停在中間任一層。
 
 ```text
-[單件描述（作者、收件人、日期）]; [卷宗／資料夾／箱號]; [系列名稱（含 Entry Number）]; [次級單位（若有）]; [全宗名稱與 RG 編號]; [館藏機構與地點]。
+Record Group 或 Collection
+└── Series
+    ├── File Unit
+    │   └── Item
+    └── Item（直接隸屬 Series）
 ```
 
-範例：
+| 層級 | 判讀要點 |
+|---|---|
+| Record Group（RG，全宗／檔案群） | 以編號管理的檔案群，例如 RG 59、RG 469。RG 編號與該筆目錄紀錄的 NAID 分開記錄。 |
+| Collection（收藏集） | 與 RG 並列的上層類型。依目錄所列類型與名稱著錄，不能由保管館址推定類型。 |
+| Series（系列） | 依建檔制度、業務活動或其他共同關係形成的一組紀錄。目錄以系列為主要描述單位，查到系列不能推定卷、件都已編目。 |
+| File Unit（案卷） | 按內容或歸檔關係組成的一組文件。一件個案可分裝在數個實體 Folder，仍只著錄為一個 File Unit。 |
+| Item（單件） | 獨立描述的最小檔案單位，例如一封信、一份多頁報告或一張照片。多頁報告可以只有一筆 Item。 |
 
-> Memorandum, K. Y. Yin to ICA Mission, May 12, 1958; Folder "Sugar Export Policy", Box 12; Entry UD 1396, Subject Files, 1955–1960; Records of the U.S. Foreign Assistance Agencies, **Record Group 469**; National Archives at College Park, College Park, MD. *(若有線上目錄可另附 NAID)*
+**Box、Folder 和掃描頁不構成固定的目錄層級。** 箱子是容器，資料夾是實體分裝方式。資料夾標題出現在清冊中，未必能在 Catalog 找到獨立的 File Unit。數位物件也可直接附在案卷描述下，一卷有多張掃描圖並不能證明每張圖都已逐件著錄。[File Unit 定義](https://www.archives.gov/research/data-model/file-unit.html) · [數位物件描述](https://www.archives.gov/research/catalog/lcdrg/elements/object-description) · [數位物件識別碼](https://www.archives.gov/research/catalog/lcdrg/elements/object-identifier)
 
-## 5. 數位化檔案與資料夾命名規範（36 CFR Part 1236）
+## 3. 編號的用途與限制
 
-依 NARA 電子紀錄移交與數位化指引（36 CFR Part 1236 及 NARA 1550 等規範）：
+### 3.1 目錄識別碼（National Archives Identifier，NAID）
 
-1. **允許字元**：僅使用英數（`A-Z`、`a-z`、`0-9`）、底線（`_`）與連字號（`-`）；避免空白與特殊字元（`&`、`%`、`*`、`#` 等）。
-2. **句點限制**：檔名僅於副檔名前保留單一句點（`.`）；資料夾名稱不使用句點。
-3. **路徑長度**：完整路徑（含所有上層資料夾與檔名）不超過 **255 字元**，單一檔名建議維持在 **100 字元**以內。
-4. **階層與補零流水號**：目錄樹應對應來源歸檔階層（`RG` → `Series / Entry` → `Box` → `Folder`），多頁影像採 `[主識別碼或案卷代碼]_[補零流水頁碼].[ext]`，並於 metadata 記錄父層 `NAID`。
+NAID 用來辨識目錄中的特定紀錄。先讀該筆的 **Level of Description**，再判斷這個號碼指向系列、案卷或單件。描述頁可用 `https://catalog.archives.gov/id/<NAID>` 查閱。數位物件也可能有自己的識別碼，單看片號、網址中的數字或檔名無法判定著錄層級。[官方目錄操作說明](https://www.archives.gov/research/catalog/help/using) · [NARA 對 NAID 的說明](https://www.archives.gov/files/calendar/genealogy-fair/2021-06-08-kluskens-handout.pdf#page=1)
 
-## 6. 本專案結構化 Metadata 欄位對應建議
-
-若後續於 [docs/workflow-design.md](workflow-design.md) 的 `documents.metadata_json` 啟用 NARA 專屬檢索篩選欄位，建議將「實體調卷座標」與「目錄／原機關識別碼」分離儲存，不混塞於單一扁平字串：
-
-| 類別 | 建議鍵名 | 說明與範例 |
+| 查到的證據 | 可以記錄 | 仍未確認 |
 |---|---|---|
-| 實體調卷座標 | `rg` | 全宗號，如 `RG 469`、`RG 59` |
-| 實體調卷座標 | `entry` | HMS/MLR 條目號（含前綴），如 `UD 1396`、`A1 500` |
-| 實體調卷座標 | `box` | 實體箱號，如 `Box 12` |
-| 實體調卷座標 | `folder` | 箱內原資料夾名稱或編號 |
-| 實體調卷座標 | `repository` | 館藏地點，如 `NACP`（College Park） |
-| 目錄／原機關識別 | `naid` | 純數字 NAID，可直接組合 `catalog.archives.gov/id/<naid>` |
-| 目錄／原機關識別 | `agency_file_no` | 原機關檔號（十進位檔號、Subject-Numeric 或 Lot 號） |
-| 目錄／原機關識別 | `microfilm` | 微捲出版號與捲號（若有），如 `M1467 Roll 3` |
-| 時間範圍 | `date_start` / `date_end` | 文件年代起迄（ISO 日期或年份），供年代區間篩選 |
+| 只有系列描述和箱單 | Series NAID、清冊所列箱號及範圍 | 個別案卷與單件的 NAID |
+| 案卷描述下有整卷掃描圖 | File Unit NAID、影像位置，另記查到的上層資訊 | 圖中各份公文是否有獨立 Item |
+| 有獨立 Item 描述 | Item NAID 及其實際上層 | 若直接隸屬 Series，無須虛構 File Unit |
+| 只有研究者拍攝的照片和路徑 | 原檔名、可辨認的封套文字與來源線索 | 各層 NAID，待核對目錄 |
+
+「未查到」與「確認沒有」應分開。找不到單件時，可從系列頁往下搜尋，再查看附屬清冊或向保管單位查詢。不能把 Series NAID 填進每份文件的 Item NAID 欄。
+
+### 3.2 Entry、Box、Folder 與其他館方編號
+
+| 名稱 | 含義與記錄方式 |
+|---|---|
+| Inventory Entry Number | 某份館藏清冊或初步清冊中的條目號。連同清冊名稱或代碼保存。 |
+| HMS/MLR Entry Number | 館藏管理系統中的條目識別資訊，由檢索工具代碼與條目號等部分組成。完整保留前後綴，例如 `A1 1077B`。不可把不同類型的 Entry 一概視為系列 NAID。 |
+| Container ID | 可出現在 Series、File Unit 或 Item 描述中的容器欄位，可指箱、裝訂冊或膠片罐。照錄箱標及範圍，不能假定一律從 1 起編或號碼連續。 |
+| Folder | 保存封套原題、日期範圍及實際標出的號碼。只有名稱也可定位，勿拿自訂排序號充當館方編號。 |
+| Local Identifier | 保管單位為調閱特定資料指定的識別碼，可能在不同單位重複。與館別、系列和原值一起記。 |
+| Accession Number | 識別一批移交 NARA 法定保管的檔案，不能當成其中某件公文的編號。 |
+
+依據：[NARA 編號辨識指南](https://narations.blogs.archives.gov/2010/04/30/what-do-all-those-numbers-associated-with-nara-records-mean/) · [其他控制號類型](https://www.archives.gov/research/catalog/lcdrg/authority-lists/variant-control-number-type) · [Container ID](https://www.archives.gov/research/catalog/lcdrg/elements/container-id) · [Local Identifier](https://www.archives.gov/research/catalog/lcdrg/elements/local-identifier) · [Accession Number](https://www.archives.gov/research/catalog/lcdrg/elements/accession-number)
+
+**箱單和資料夾清單的精度不同。** Container List 可能只列一箱的起訖標題。Folder List 可列各資料夾標題及所在箱號。兩者都是檢索工具（Finding Aids）。即使清單逐夾列出，也不能據此替每夾配發 NAID。實際調閱所需資訊以保管單位指示為準。[Container List 定義](https://www.archives.gov/research/catalog/lcdrg/elements/container-list) · [文字檔案移交清冊說明](https://www.archives.gov/records-mgmt/accessioning/finding-aid.html)
+
+### 3.3 原機關檔號
+
+先確認使用哪個機關、哪個時期的歸檔制度。下列是美國國務院 RG 59 的例子，不能套用到所有美援檔案。
+
+- **Central Decimal Files（1910–1963）**。1944 年 6 月改制前，斜線後通常是類目內的順序號，例如 `711.1215/462`。改制後以文件日期編號，例如 `851.00/11-2049`，同日多件可能同號。較早的文件若在改制後才歸檔，也可能使用新制。[國務院十進位檔案指南](https://www.archives.gov/research/foreign-policy/state-dept/rg-59-central-files/1910-1963)
+- **Subject-Numeric Files（1963–1973）**。按主題代碼、細目及地區等線索查找。1973 年電報等紀錄開始轉入另一套系統，應按日期和文種核對。[主題數字檔案指南](https://www.archives.gov/research/foreign-policy/state-dept/rg-59-central-files/1963-1973)
+- **Lot Files**。國務院各業務單位自行維護的分散檔案。記錄原單位、Lot 號與卷夾題名，別把 Lot 號當作單件公文號。[國務院分散檔案指南](https://www.archives.gov/research/foreign-policy/state-dept/rg-59-decentralized-files)
+
+### 3.4 微捲出版號與捲號
+
+微捲出版號識別整套出版品，Roll 或 Fiche Number 定位其中的一捲或一片。保留出版號前綴及捲號，有影格號或頁碼時一併記錄。例：`M-973` 是出版號，不能只憑 `M` 或 `T` 推斷開放權限。[NARA 微捲申請表](https://www.archives.gov/files/research/order/natf-36.pdf) · [捲號定義](https://www.archives.gov/research/catalog/lcdrg/elements/microform-roll-number)
+
+## 4. 史料引用與回查
+
+依 [NARA General Information Leaflet No. 17，第 2–4 頁](https://www.archives.gov/files/publications/general-info-leaflets/17-citing-records.pdf#page=4)，文字檔案通常從具體文件寫到保管機構，依現有資訊選用項目。**只寫 RG 和 Box 不足以定位**，同一 RG 中可能重複使用箱號，同名系列也可能分屬不同單位。
+
+以下是整理研究筆記用的欄位順序，方括號內是待填內容。
+
+```text
+[文種、題名或作者致收件人、日期及原檔號]；
+[卷夾原題、箱號、卷頁或其他定位資訊]；
+[系列正式名稱、年代及可核實的 Entry]；
+[所屬子群或單位，如適用]；
+[檔案群全名及 RG 號，或收藏集名稱]；
+[保管機構及地點]。
+```
+
+線上查閱可另附實際著錄層級、NAID、連結、影像序號及查閱日期。例如只有案卷層紀錄時，寫「案卷 NAID［號碼］，影像第［序號］張，文件原頁碼［頁碼］」。影像次序與原頁碼分開記。只有箱標照片時，先把可見文字列為調查線索，缺漏的正式系列名稱與 Entry 留待查證。
+
+## 5. 數位化與檔名的適用範圍
+
+**聯邦機關移交、館方編目與研究者自行拍攝是不同情境。** 36 CFR Part 1236 的 Subpart E 涵蓋永久性聯邦紀錄數位化，§ 1236.54 處理相關中繼資料。Subpart F 涉及移交中繼資料。檔案名稱、紀錄識別碼與 NARA 目錄的 NAID 各有用途。[NARA 移交中繼資料指引彙整](https://www.archives.gov/records-mgmt/policy/metadata-compiled) · [36 CFR Part 1236 原文](https://www.ecfr.gov/current/title-36/chapter-XII/subchapter-B/part-1236)
+
+[NARA Bulletin 2015-04 附錄 B](https://www.archives.gov/records-mgmt/bulletins/2015/2015-04-appendix-b.html) 提供跨系統移交的**建議命名慣例**。例如完整路徑宜控制在 255 字元內，檔名避免空格，資料夾避免句點，檔名只保留副檔名前的句點，主體可用英文字母、數字、底線和連字號。這些建議不能解讀成所有研究副本都必須改名、單檔名一律限 100 字元，或必須按 RG／Entry／Box／Folder 建目錄。
+
+本專案維持 `source/` 唯讀，保留原始名稱與相對路徑。衍生檔若採補零頁序，是本地排序方式，不能反推 NARA 官方編號。
+
+## 6. 本專案如何記錄與核對
+
+### 6.1 現有分類與證據
+
+閱讀器的「NARA分類」以 `RG → Series → Box` 導覽，方便從調卷線索找到文件。最末顯示 Box 是介面設計。右欄修改分類會調整文件的標籤關聯，不能據此認定 NARA 已為該文件建立新的官方著錄。
+
+以 `RG469CTSF BOX231` 為例，可先拆出 `RG 469`、`CTSF` 與 `Box 231`。其中 `CTSF` 是待核對的縮寫。即使[分類程式](../src/nara_classify.py)顯示 `Entry UD 409`，也要用官方系列描述或清冊核實對應關係。這段字串本身無法證明 Entry、資料夾原題、任何層級的 NAID 或箱內文件總數。
+
+現有分類器可在 `documents.metadata_json` 的 `nara` 物件寫入 `rg`、`rg_name`、`series_code`、`series_name`、`entry`、`box`、`agency_file_no`、`declass_authority`、`source_citation_clue` 及 `inferred_from`。這些欄位可保存推斷線索。解密標記另行保留，不能當作原檔號或 NAID。
+
+### 6.2 建議補充的欄位（未定案、未實作）
+
+| 類別 | 建議欄位 | 判讀原則 |
+|---|---|---|
+| 上層目錄 | `record_group_naid`、`collection_naid` | 依實際上層類型記錄，與 `rg` 分開。 |
+| 系列、案卷、單件 | `series_naid`、`file_unit_naid`、`item_naid` | 只填已核對的層級。單一 `naid` 無法表明引用對象。 |
+| 實體位置 | `repository`、`entry_type`、`folder_title`、`folder_number` | 配合既有 `entry`、`box` 使用，保留原題與前後綴。 |
+| 館方其他編號 | `local_identifier`、`accession_number` | 一併保留指定該號碼的單位及上下文。 |
+| 數位影像 | `object_identifier`、`image_index`、`printed_page` | 分別記錄數位物件、線上影像次序與印刷頁碼。 |
+| 微捲 | `microfilm_publication`、`roll`、`frame` | 逐層記錄，勿以捲號替代出版號。 |
+| 日期 | `date_start`、`date_end` | 只記可確認的精度，僅知年份時不補月日。 |
+| 查證依據 | `source_url`、`source_reference`、`checked_at`、`verification_status` | 標明是路徑推斷、箱標所見、清冊所載或目錄查證。不同欄位可有不同依據。 |
+
+一份本地邏輯文件可能包含多份公文，也可能只收錄一卷的部分影像。若涉及多筆官方紀錄，建議逐筆保存來源與對應頁面範圍。跨計畫引用另保留本專案的 `archive_uid`、`document_uid` 及必要的 `page_uid`、`block_uid`，與官方識別碼分開使用。
