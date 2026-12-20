@@ -1,27 +1,28 @@
 # HANDOFF — 工作交接狀態
 
-- **交接時間**：2026-12-20 19:02（+08）
-- **交棒者**：`Mac` ／ `Codex App`（離線模型快測與正式翻譯模型確認）
+- **交接時間**：2026-12-20 20:40（+08）
+- **交棒者**：`DESKTOP-M8MRS05` ／ `Codex CLI`（R1d、Pilot 右欄與 NARA 查核指引）
 
 ## 任務目標
 
-依已定案之方案 B（macOS Vision 轉正 → `gemini-3.8-flash` Batch API 抓框與英文 OCR → 整份文件上下文繁中翻譯）與雙軌標籤／`docs_md/` 規格，完成正式流水線（R2，寫程式與測試但跑全量前須再獲同意）及專案驗證（R4）。
+依已定案之方案 B（macOS Vision 轉正 → `gemini-3.8-flash` Batch API 抓框與英文 OCR → 整份文件上下文繁中翻譯）與三類標籤／`docs_md/` 規格，完成正式流水線（R2，寫程式與測試但跑全量前須再獲同意）及專案驗證（R4）。
 
 ## Git 狀態
 
 - Repo：public `Baliyoho/doc-translation-workflow`；預設分支：`main`。
 - **工作分支**：無。
-- **工作中**：`DESKTOP-M8MRS05` ／ `Codex CLI` ／ `㊣　12.20.19｜R1d資料可攜性｜工作中｜交棒0次`，2026-12-20 19:13 (+08) 開工
+- **工作中**：無（已交棒）
 - 本機能力：
-  - Mac（主力執行機）：M6 Mac mini 24GB RAM、macOS 27.2.1（arm64）、Python 3.15.2（含 Pillow）、Swift 6.4.2、`uv`、`.venv_paddle/`（Python 3.12 含 `paddlepaddle 3.3.1`、`paddleocr 3.8.0`、`mlx-vlm 0.8.5`、`google-genai 3.12.0`）、本機快取 `PP-DocLayoutV4` 與 `mlx-community/PaddleOCR-VL-1.8-bf16`、`gh` 已登入 `Baliyoho`；`.env` 已配置 Google AI Studio `GEMINI_API_KEY`（帳單是否折抵免費贈送額度待使用者於瀏覽器核對確認）。
-  - Win（上次同步環境）：Windows（`DESKTOP-M8MRS05`）、Python 3.13.15（含 Pillow），已自 Mac 同步真實 `source/`、`test_samples/`、`pilot_data/`；不含 `.env`、`.venv_paddle/` 與 macOS Vision／Swift。
+  - Mac（主力執行機，依前棒紀錄，本次未驗證）：M6 Mac mini 24GB RAM、macOS 27.2.1（arm64）、Python 3.15.2（含 Pillow）、Swift 6.4.2、`uv`、`.venv_paddle/`（Python 3.12 含 `paddlepaddle 3.3.1`、`paddleocr 3.8.0`、`mlx-vlm 0.8.5`、`google-genai 3.12.0`）、本機快取 `PP-DocLayoutV4` 與 `mlx-community/PaddleOCR-VL-1.8-bf16`、`gh` 已登入 `Baliyoho`；`.env` 已配置 Google AI Studio `GEMINI_API_KEY`（帳單是否折抵免費贈送額度待使用者於瀏覽器核對確認）。
+  - Win（本次交棒環境）：Windows（`DESKTOP-M8MRS05`）、Python 3.13.15（含 Pillow），已自 Mac 同步真實 `source/`、`test_samples/`、`pilot_data/`；不含 `.env`、`.venv_paddle/` 與 macOS Vision／Swift。
 
 ## 目前進度
 
 - 第 1 期（R1、R1a、R1b、R1c）通過：方案 B 三階段模型選型、雙軌標籤（正式標籤 `curated` ＋父子樹資料夾標籤 `folder`）與 `docs_md/` 衍生層規格均已落地於 `docs/workflow-design.md` 與 `docs/history.md`。
-- **R1d 通過**：見 `docs/workflow-design.md` 第六節。Windows 真實庫僅以暫存副本升級並重匯兩次，原庫未升級。Mac／Win 舊庫請只升級一份主副本後同步，避免各自產生不同 UUID。首次開啟自動備份於 `db/backups/`。後續打包與合併等見路線圖。
-- **R3 通過（含 NARA 分類樹與可調左欄）**：薄後端（`src/server.py`、`src/storage.py`）、NARA 層級分類器（`src/nara_classify.py`：`tags.kind='nara'` 之 `RG → Series → Box` 父子樹與 `metadata_json["nara"]`，推斷不出者留空）、瀏覽器動態疊層輕量殼（`src/web/`：左欄「NARA分類」可收合三層樹＋「目錄樹」保留原資料夾父子樹＋左欄寬度與分類區高度雙向拖曳調整並記住設定、單頁點擊切換／左右並排對照、中文層疊／原圖固定寬度切換、像素框自適應字級與 `A−/A+`、FTS5 中英文檢索、右欄檔案位置＋NARA分類與資料夾標籤）、`docs_md/` 匯出（`src/export_md.py`）、底稿零費用載入（`src/import_raw_runs.py`）、Agent 查詢 CLI（`src/archive_cli.py`）與端對端單元測試（`tests/test_r3_viewer_cli.py`、`tests/test_nara_classify.py`）均已實作並驗證通過；隨時可用 `python3 -X utf8 src/server.py --data-root pilot_data` 啟動本機閱讀器（預設 `http://127.0.0.1:8765/`）。
-- **NARA 歸檔參考文件完成**：`docs/nara歸檔規範.md`（著錄層級、NAID／RG／HMS Entry／Box／原機關檔號／微捲編號、GIL No. 17 引用格式、36 CFR Part 1236 數位化命名規範與 `metadata_json` 建議）已落地並同步至 `ARCHITECTURE.md` 與 `docs/doc-guide.md`。
+- **R1d 通過**：永久 UUID、SQLite v1 升級與備份、來源與修訂歷程、重匯保護已實作。Windows 暫存副本連續重匯兩次，區塊 UUID、英文與譯文一致。打包與合併等只定規格，見 `docs/workflow-design.md` 第六節及路線圖。
+- **R3 通過**：雙語閱讀器、FTS5、CLI、Markdown 匯出。右欄 NARA分類與左樹共用 RG → Series → Box，支援指派與復原；正式標籤仍保留於庫、API、CLI 和匯出。Edge 於測試副本驗證分類同步通過。
+- **NARA 查核**：參考 `docs/nara歸檔規範.md` 與 `.claude/skills/nara-verify/SKILL.md`。已核對五個 RG 與十一組代碼，個別檔案歸屬僅抽查，未改分類程式或回填資料庫。RG 469 CTSF 對應 UD 409（NAID 1742009）。CSF 樣本分屬 P 377、P 378，不能整批套用。
+- 後續若要更新對照表，先查 RG 476 現名（NAID 746）、FTZHF 23889544、RG 489 FTZBAR 7821087。RG 84 台北 CGR 1756593、GR 1756590、UCSF 4490790，留意新舊箱號及 GR Box 55 歸屬未驗證。RG 59 SAJM 27022894、SFOROCA 2143331、CF 2363845、RRROC 624490（台北會議案卷 2291272）。以上數字為查證入口，逐件核實後再歸類。
 - Mac 離線快測完成。使用者檢視對照後決定階段三維持 `gemini-3.8-flash` 整份文件翻譯，見 `docs/workflow-design.md`、`docs/rationale.md`、`docs/history.md`。未擴跑 74 頁。
 
 ## 未完成／下一步
@@ -34,19 +35,21 @@
 - 本 repo 為 **public**，`source/`、`test_samples/`、`pilot_data/`、`.venv*/` 與 `.env` 均已列入 `.gitignore`，絕不可提交；`source/` 嚴格唯讀不動。
 - `.env` 的 `GEMINI_API_KEY`（`AQ.A...` 格式，走 AI Studio Batch Paid Tier）是否真的從免費贈送額度扣抵**尚未驗證**（使用者表示回家再查 Cloud Billing）；在未獲確認與明確授權前，**禁止執行任何會呼叫 Gemini API 的腳本**。
 - `gemini-3.8-flash` 半價促銷至 **2026-12-31**（Batch 推估全量合計約 USD 38.55；2027-01-01 起約 USD 77）；密集四欄頁（如 `p73`）R2 入庫前須加 XY-cut 欄位閱讀順序校正；本機 `PaddleOCR-VL-1.8` 留作離線備援。
-- Mac 已備份並執行 NARA 分類，15 份文件均已分類，與備份逐列比對 1,101 個 blocks 無差異。無需重跑分類。
-- 條件式例行檢查（B5）：部署、發版與 hook 接線變更不適用。備份及 SQLite 完整性檢查通過，`python3 -X utf8 -m unittest discover -s tests -v` 通過（含 R1d）。
+- **首次開庫會升級**：Mac、Win 同源舊庫只升級一份主副本，再同步完整快照，避免獨立產生不同 UUID。Win 預覽副本另有自己的 UUID。未核對編修差異前勿用副本覆蓋主庫。Mac 前棒已做 NARA 分類。
+- 條件式例行檢查（B5）：部署、發版與 hook 接線變更不適用。Windows 單元測試 12/12、SQLite 原庫／預覽庫／升級前備份完整性與外鍵檢查、查核工具及指引格式通過。Mac Vision 和實際 Gemini API 本次未驗證。
 
 ## repo 外成果
 
 - Mac 本機磁碟（已於 `.gitignore` 排除，未進 Git）：`source/`（原始 NARA 檔案，唯讀未動）、`test_samples/`（分層樣本＋`manifest.json`）、`.venv_paddle/`、`.env`、`pilot_data/`（含已升級父子樹雙軌標籤並載入方案 B 雙語資料之 `db/archive.sqlite` 及升級前備份 `archive.sqlite.bak-pre-r3`／`bak-pre-tag-kinds`／`bak-pre-folder-levels`／`bak-pre-tag-parent`、`cache/*.webp`、`raw_runs/`、`docs_md/` 含 `INDEX.md`、`glossary.md`、`en/`、`zh/`，以及先前預覽頁）。
 - Mac 分類前備份在 `pilot_data/backup-pre-nara-20261220/`（archive.sqlite 與 docs_md/）。快測結果在 `pilot_data/` 的 `compare15.html`、`metrics15.json`、`rows15.json` 與 `raw_runs/translate_hy_mt3_7b_mlx_4bit/`、`raw_runs/translate_gemma_4_26b_a4b_it_4bit/`。四欄顯示及篩選已測，Gemma 有 5 個未配對區塊。僅供對照，未寫回譯文。腳本 `bench15.py`、`report15.py` 同在 pilot_data/，環境為 `.venv_bench/`，權重在 Mac Hugging Face 快取。無待補跑項目。
-- Win 上次交接記錄有原始資料、樣本、已分類的試驗庫與 `archive.sqlite.bak-pre-nara-tags`。本次 Mac 快測成果未同步至 Win。
+- Win：`source/`、`test_samples/`、`pilot_data/db/archive.sqlite`（原庫 v0，未升級）與 `archive.sqlite.bak-pre-nara-tags` 留在本機。上列 Mac 成果依前棒紀錄，本次未驗證。
+- Win Pilot 交棒時仍在 http://127.0.0.1:8765/ 運行（PID 42640），使用獨立 v1 庫，重啟用 `python -X utf8 src/server.py --data-root pilot_data/windows-preview --media-root source`。升級前快照在 `pilot_data/windows-preview/db/backups/`。交棒時無修訂區塊，document_tags 與原庫一致。後續編修只留在此副本。
+- Win `tmp/nara-research-1220/` 是 NARA 官方系列 JSONL 摘錄（RG 469、84、476、489），未進 Git，RG 59 用 Catalog 網頁查。換機可按 nara-verify 重新查詢，無需搬移快取。
 
 ## 專案驗證與期望快照
 
 - **驗證指令**：`python3 -X utf8 tools/verify_state.py`（有 `python` 可用 `python`）
-- 交棒提交的驗證（`handoff` 自動填，不手寫）：macOS 2026-12-20 19:02（+08）：tools/verify_state.py exit=1（未驗證——1 項沒驗到（verify_state），沒驗到不等於通過）；tools/check_system.py --staged 通過
+- 交棒提交的驗證（`handoff` 自動填，不手寫）：Windows 2026-12-20 20:40（+08）：tools/verify_state.py exit=1（未驗證——1 項沒驗到（verify_state），沒驗到不等於通過）；tools/check_system.py --staged 通過
 - 期望快照：`tools/verify_state.py` 尚未配置檢查項，輸出 `NOT_CONFIGURED`（exit 1，待 R4 補齊）；`python3 -X utf8 tools/check_system.py` 應為 `判定：通過`（exit 0）；`python3 -X utf8 -m unittest discover -s tests -v` 應為 `OK`（exit 0）。
 
 ## 懸置事項（AI 勿自行處理）
