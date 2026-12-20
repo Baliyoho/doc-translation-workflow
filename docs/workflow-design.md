@@ -1,6 +1,6 @@
 # 標準化文檔翻譯工作流設計（Workflow Design）
 
-> 最後更新：2026-12-20（新增 R1d 可攜性基礎與交換規格）
+> 最後更新：2026-12-20（釐清 R1d 底稿與快照用途）
 
 本檔記載本專案現行定案的系統設計規格（現況）；各決策的裁定經過與被否決選項見 [docs/history.md](history.md)，專案名詞對照見 [docs/glossary.md](glossary.md)。
 
@@ -15,7 +15,7 @@
 
 ## 2. 資料模型與檢索設計（SQLite + FTS5 + Raw JSON）
 
-採雙層儲存原則：**AI 每次辨識／翻譯的原始回應先不可變地落地為純文字 JSON（`raw_runs/`），再寫入單檔 SQLite（`db/archive.sqlite`）**；日後調整 schema 或分詞策略時，可由 `raw_runs/` 零 API 成本重建資料庫。
+採雙層儲存。先將 OCR 與翻譯結果以不可變的 JSON 底稿保存於 `raw_runs/`，再寫入 `db/archive.sqlite`。底稿可離線回填既有文件和頁面的模型輸出，全文索引可由庫內文字重建。還原永久識別碼、人工校訂和標籤關聯需要一致的 SQLite 快照，詳見 [R1d 設計依據](rationale.md#r1d-portability)。
 
 ### 核心實體層級
 
@@ -64,7 +64,7 @@
 <DATA_ROOT>/
 ├── media/          # 唯讀原始圖檔（資料庫一律存相對路徑）
 ├── cache/          # 已轉正輕量 WebP 閱讀圖（長邊 ~1800px，可隨時刪除重建）
-├── raw_runs/       # 每頁 OCR／翻譯原始 JSON 底稿（唯增不改，可零成本重建 DB）
+├── raw_runs/       # 每頁 OCR／翻譯原始 JSON 底稿（供既有庫離線回填模型輸出）
 ├── db/
 │   └── archive.sqlite  # 唯一權威資料庫（寫入、標籤與人工修訂皆以此為準）
 └── docs_md/        # 由 SQLite 自動衍生的 Agent 友善純文字層（唯讀、可隨時重建）

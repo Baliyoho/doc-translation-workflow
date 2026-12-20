@@ -2,7 +2,7 @@
 
 將英文歷史檔案經由 OCR、中文翻譯並透過圖形介面閱讀，同時建立標準化的流水線設計、成品格式與儲存方式。
 
-> 最後更新：2026-12-20（新增 R1d 升級、還原與搬遷說明）
+> 最後更新：2026-12-20（釐清底稿回填與資料庫還原範圍）
 
 ## 為什麼做
 
@@ -40,7 +40,9 @@ python3 -X utf8 src/archive_cli.py tag add D0001 "重點史料"
 python3 -X utf8 src/archive_cli.py export-md
 ```
 
-### 3. 由既有底稿零費用重建 SQLite 與 `docs_md/`
+### 3. 離線回填 OCR 與機譯，更新 `docs_md/`
+
+需有對應的 `db/archive.sqlite` 和已入庫的文件、頁面。原始底稿無法單獨還原 UUID、人工修訂或手動標籤。
 
 ```bash
 python3 -X utf8 src/import_raw_runs.py --data-root pilot_data
@@ -63,7 +65,7 @@ python3 -X utf8 src/archive_cli.py --data-root ../archive show D0001 --json
 
 ## 開發與驗證
 
-執行 R1d 與 R3 自動化測試（不依賴本機資料包、不呼叫任何付費 API）：
+執行 R1d 與 R3 自動化測試（需 Pillow，不依賴本機資料包、不呼叫任何付費 API）：
 
 ```bash
 python3 -X utf8 -m unittest discover -s tests -v
