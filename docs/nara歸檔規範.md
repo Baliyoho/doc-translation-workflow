@@ -1,6 +1,6 @@
 # NARA 歸檔規範 — 著錄層級、編號判讀與史料引用
 
-> 最後更新：2026-12-20（連結歸類查核指引並補上 UD 409 的證據）
+> 最後更新：2026-12-20（依官網實查補註雙軌 M:N 交叉參照、數位物件掛載層級與互動對照圖連結）
 
 **查到 Box 231，只能確定線索指向某個箱號。** NARA 目錄的著錄最細可到單件（Item），實際查到的最細一筆可能只到系列（Series）。箱子、實體資料夾、單份公文及每張掃描圖都不保證有獨立的單件編號。[官方目錄指南](https://www.archives.gov/research/genealogy/catalog-guide) · [容器欄位定義](https://www.archives.gov/research/catalog/lcdrg/elements/container-id)
 
@@ -20,6 +20,8 @@ NARA 按來源原則保留建立或管理紀錄的機關脈絡，並盡量維持
 
 ## 2. 官方目錄如何分層
 
+> **互動對照圖**：[NARA 官方目錄系統 × 實體庫房與調卷（交互關係圖）](diagrams/nara-hierarchy.html)——以瀏覽器離線開啟，對照實體館藏唯一共用的 RG／Collection，以及其下 Catalog 邏輯著錄與 HMS 實體調卷（Entry、Box／Container ID、Folder）之間的 M : N 交叉參照與官網實測範例。
+
 依 [National Archives Catalog 資料模型](https://www.archives.gov/research/data-model)，系列隸屬 Record Group 或 Collection。以下是可能的著錄路徑，實際紀錄可以停在中間任一層。
 
 ```text
@@ -38,7 +40,7 @@ Record Group 或 Collection
 | File Unit（案卷） | 按內容或歸檔關係組成的一組文件。一件個案可分裝在數個實體 Folder，仍只著錄為一個 File Unit。 |
 | Item（單件） | 獨立描述的最小檔案單位，例如一封信、一份多頁報告或一張照片。多頁報告可以只有一筆 Item。 |
 
-**Box、Folder 和掃描頁不構成固定的目錄層級。** 箱子是容器，資料夾是實體分裝方式。資料夾標題出現在清冊中，未必能在 Catalog 找到獨立的 File Unit。數位物件也可直接附在案卷描述下，一卷有多張掃描圖並不能證明每張圖都已逐件著錄。[File Unit 定義](https://www.archives.gov/research/data-model/file-unit.html) · [數位物件描述](https://www.archives.gov/research/catalog/lcdrg/elements/object-description) · [數位物件識別碼](https://www.archives.gov/research/catalog/lcdrg/elements/object-identifier)
+**Box、Folder 和掃描頁不構成固定的目錄層級。** 箱子是容器，資料夾是實體分裝方式。資料夾標題出現在清冊中，未必能在 Catalog 找到獨立的 File Unit。依 LCDRG 規格，數位物件（Digital Object）掛載於 File Unit 或 Item，不直接掛在 Series 上；一卷有多張掃描圖亦不能證明每張圖都已逐件著錄。[File Unit 定義](https://www.archives.gov/research/data-model/file-unit.html) · [數位物件描述](https://www.archives.gov/research/catalog/lcdrg/elements/object-description) · [數位物件識別碼](https://www.archives.gov/research/catalog/lcdrg/elements/object-identifier)
 
 ## 3. 編號的用途與限制
 
@@ -60,7 +62,7 @@ NAID 用來辨識目錄中的特定紀錄。先讀該筆的 **Level of Descripti
 | 名稱 | 含義與記錄方式 |
 |---|---|
 | Inventory Entry Number | 某份館藏清冊或初步清冊中的條目號。連同清冊名稱或代碼保存。 |
-| HMS/MLR Entry Number | 館藏管理系統中的條目識別資訊，由檢索工具代碼與條目號等部分組成。完整保留前後綴，例如 `A1 1077B`。不可把不同類型的 Entry 一概視為系列 NAID。 |
+| HMS/MLR Entry Number | 館藏管理系統中的條目識別資訊，由檢索工具代碼與條目號等部分組成。完整保留前後綴，例如 `A1 1077B`。在 Catalog 記於可重複的 Variant Control Number，與 Series 呈 M : N 交叉參照（例如 RG 59 NAID 2363845 同時掛 `A1 3118A`、`A1 3118B`；RG 84 現行 `UD 2312` 同時對應 `1596905` 與 `1597035`），不可視為系列 NAID。 |
 | Container ID | 可出現在 Series、File Unit 或 Item 描述中的容器欄位，可指箱、裝訂冊或膠片罐。照錄箱標及範圍，不能假定一律從 1 起編或號碼連續。 |
 | Folder | 保存封套原題、日期範圍及實際標出的號碼。只有名稱也可定位，勿拿自訂排序號充當館方編號。 |
 | Local Identifier | 保管單位為調閱特定資料指定的識別碼，可能在不同單位重複。與館別、系列和原值一起記。 |
@@ -113,13 +115,13 @@ NAID 用來辨識目錄中的特定紀錄。先讀該筆的 **Level of Descripti
 
 查核原始影像、解密章、箱單和官方目錄的實際操作，見 [nara-verify 查核指引](../.claude/skills/nara-verify/SKILL.md)。
 
-閱讀器的「NARA分類」以 `RG → Series → Box` 導覽，方便從調卷線索找到文件。最末顯示 Box 是介面設計。右欄修改分類會調整文件的標籤關聯，不能據此認定 NARA 已為該文件建立新的官方著錄。
+閱讀器的左欄「NARA分類」以 `RG → Series → Box` 導覽，方便從調卷線索找到文件，最末顯示 Box 是介面設計。右欄已改為「NARA 著錄與調卷」八格表，權威資料存於 `documents.metadata_json["nara"]` 並同步驅動左樹；人工編修只記錄目前核對狀態，不能據此認定 NARA 已為該文件建立新的官方著錄。
 
-以 `RG469CTSF BOX231` 為例，可先拆出 `RG 469`、`CTSF` 與 `Box 231`。[官方系列 NAID 1742009](https://catalog.archives.gov/id/1742009) 列出 China and Taiwan Subject Files（1948–1961）、HMS/MLR Entry Number `UD 409` 和解密專案號 `NND 917807`。這能核實系列與 Entry 的關係。`CTSF` 是本地縮寫，個別文件是否出自該系列的 Box 231，仍需比對原件、箱標或清冊。
+以 `RG469CTSF BOX231` 為例，可先拆出 `RG 469`、`CTSF` 與 `Box 231`。[官方系列 NAID 1742009](https://catalog.archives.gov/id/1742009) 列出 China and Taiwan Subject Files（1948–1961）、HMS/MLR Entry Number `UD 409` 和解密專案號 `NND 917807`（2026-12-20 官網核對其下已建 1,795 筆 File Units，系列頁無獨立 Container List）。這能核實系列與 Entry 的關係。`CTSF` 是本地縮寫，個別文件是否出自該系列的 Box 231，仍需比對下層案卷、原件、箱標或清冊。
 
-現有分類器可在 `documents.metadata_json` 的 `nara` 物件寫入 `rg`、`rg_name`、`series_code`、`series_name`、`entry`、`box`、`agency_file_no`、`declass_authority`、`source_citation_clue` 及 `inferred_from`。這些欄位可保存推斷線索。解密標記另行保留，不能當作原檔號或 NAID。
+現有分類器與右欄八格表可在 `documents.metadata_json` 的 `nara` 物件讀寫 `rg`、`rg_name`、`record_group_naid`、`series_naid`、`series_code`、`series_name`、`file_unit_naid`、`file_unit_title`、`item_naid`、`item_title`、`entry`、`former_entry`、`box`、`folder_title`、`agency_file_no`、`doc_date`、`declass_authority`、`doc_note`、`verification_status`、`source_citation_clue` 及 `inferred_from`。未核實欄位保持空白，解密標記另行保留，不能當作原檔號或 NAID。
 
-### 6.2 建議補充的欄位（未定案、未實作）
+### 6.2 其餘建議擴充欄位（未實作）
 
 | 類別 | 建議欄位 | 判讀原則 |
 |---|---|---|

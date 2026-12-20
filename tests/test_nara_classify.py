@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -110,6 +111,92 @@ class TestNaraClassification(unittest.TestCase):
                     docs_data = json.loads(resp.read().decode("utf-8"))
                 self.assertEqual(len(docs_data["documents"][0]["nara_tags"]), 3)
                 self.assertEqual(docs_data["documents"][1]["nara_tags"], [])
+
+                # 檢視單件 GET /api/documents/{id} 的八格 nara 物件
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/documents/1") as resp:
+                    doc1 = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(doc1["nara"]["rg"], "RG 469")
+                self.assertEqual(doc1["nara"]["entry"], "UD 409")
+                self.assertEqual(doc1["nara"]["box"], "231")
+                self.assertEqual(doc1["nara"]["verification_status"], "inferred")
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/documents/2") as resp:
+                    doc2 = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(doc2["nara"]["rg"], "")
+                self.assertEqual(doc2["nara"]["verification_status"], "")
+
+                # PATCH /api/documents/2/nara：從未分類填入八格（含網址 NAID 與新舊箱號），驗證自動同步左樹
+                patch_payload = {
+                    "rg": "59",
+                    "rg_name": "General Records of the Department of State",
+                    "series_naid": "https://catalog.archives.gov/id/2363845",
+                    "series_code": "CF",
+                    "series_name": "Central Files (1958–1963)",
+                    "file_unit_naid": "220915323",
+                    "file_unit_title": "1C.6 Weekly Meetings, Heads of US Agencies, 1960",
+                    "entry": "A1 3118A, A1 3118B",
+                    "box": "Box 26 [Old Box 12]",
+                    "folder_title": "1C.6 Weekly Meetings",
+                    "doc_date": "1960-03-15",
+                    "agency_file_no": "793.00/3-1560",
+                    "declass_authority": "NND 969000",
+                    "verification_status": "verified",
+                }
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/documents/2/nara",
+                    data=json.dumps(patch_payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="PATCH",
+                )
+                with urllib.request.urlopen(req) as resp:
+                    patched = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(patched["ok"])
+                self.assertEqual(patched["nara"]["rg"], "RG 59")
+                self.assertEqual(patched["nara"]["series_naid"], "2363845")
+                self.assertEqual(patched["nara"]["file_unit_naid"], "220915323")
+                self.assertEqual(patched["nara"]["box"], "Box 26 [Old Box 12]")
+                self.assertEqual(patched["nara"]["verification_status"], "verified")
+                self.assertEqual(patched["nara_path"][0], "RG 59｜國務院一般檔案 (Dept. of State)")
+                self.assertEqual(patched["nara_path"][2], "Box 26")
+
+                # 左欄 /api/tags 立即多出 RG 59 三層節點
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/tags") as resp:
+                    tags_after = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(len(tags_after["nara"]), 6)
+
+                # 無效 NAID 回 400
+                bad_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/documents/2/nara",
+                    data=json.dumps({"series_naid": "not-a-naid"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="PATCH",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx_err:
+                    urllib.request.urlopen(bad_req)
+                self.assertEqual(ctx_err.exception.code, 400)
+
+                # 重跑自動分類不得覆蓋已核實（verified）的八格資料
+                populate_nara_tags(db_path, reset_auto=True)
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/documents/2") as resp:
+                    doc2_after_rescan = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(doc2_after_rescan["nara"]["series_naid"], "2363845")
+                self.assertEqual(doc2_after_rescan["nara"]["verification_status"], "verified")
+
+                # 清空八格會自動清除該文件左樹 NARA 標籤與孤立節點
+                clear_payload = {k: "" for k in patch_payload}
+                clear_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/documents/2/nara",
+                    data=json.dumps(clear_payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="PATCH",
+                )
+                with urllib.request.urlopen(clear_req) as resp:
+                    cleared = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(cleared["nara_path"], [])
+                self.assertEqual(cleared["nara"]["verification_status"], "")
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/tags") as resp:
+                    tags_cleared = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(len(tags_cleared["nara"]), 3)
             finally:
                 httpd.shutdown()
                 httpd.server_close()

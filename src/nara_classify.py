@@ -26,7 +26,7 @@ _SRC_DIR = pathlib.Path(__file__).resolve().parent
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from db import attach_hierarchical_path, connect, sync_tag_levels
+from db import attach_hierarchical_path, connect, ensure_tag, sync_tag_levels
 from export_md import export_docs_md
 
 REPO_ROOT = _SRC_DIR.parent
@@ -122,6 +122,295 @@ _RG_RE = re.compile(
 _BOX_RE = re.compile(r"\bBOX\s*([0-9]+(?:\s*[-–]\s*[0-9]+)?(?:\s+[0-9]+)*)", re.IGNORECASE)
 _DECIMAL_FILE_RE = re.compile(r"\b([6789]\d{2}\.\d{2}(?:\([A-Z]\))?/[0-9A-Za-z.\-]+)")
 _NND_RE = re.compile(r"\bNND\s*(\d{4,7})\b", re.IGNORECASE)
+_NAID_URL_RE = re.compile(r"https?://catalog\.archives\.gov/id/(\d+)(?:[/?#].*)?$", re.IGNORECASE)
+_RG_NUM_RE = re.compile(r"(?:^|\b)RG\s*0*(\d+)\b|^0*(\d+)$", re.IGNORECASE)
+
+NARA_ALLOWED_STATUSES = ("", "inferred", "manual", "verified")
+NARA_FIELD_KEYS = (
+    "rg",
+    "rg_name",
+    "record_group_naid",
+    "series_naid",
+    "series_code",
+    "series_name",
+    "file_unit_naid",
+    "file_unit_title",
+    "item_naid",
+    "item_title",
+    "entry",
+    "former_entry",
+    "box",
+    "folder_title",
+    "agency_file_no",
+    "doc_date",
+    "declass_authority",
+    "doc_note",
+    "verification_status",
+    "source_citation_clue",
+    "inferred_from",
+)
+NARA_CONTENT_KEYS = (
+    "rg",
+    "rg_name",
+    "record_group_naid",
+    "series_naid",
+    "series_code",
+    "series_name",
+    "file_unit_naid",
+    "file_unit_title",
+    "item_naid",
+    "item_title",
+    "entry",
+    "former_entry",
+    "box",
+    "folder_title",
+    "agency_file_no",
+    "doc_date",
+    "declass_authority",
+    "doc_note",
+)
+
+
+def _normalize_naid(raw: Any, field_label: str) -> str:
+    """驗證並正規化 NAID（接受純數字或 catalog.archives.gov/id/<數字> 網址）。"""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if s.isdigit():
+        return s
+    m = _NAID_URL_RE.match(s)
+    if m:
+        return m.group(1)
+    raise ValueError(f"{field_label} 僅可填寫純數字 NAID 或 catalog.archives.gov/id/<數字> 連結")
+
+
+def _extract_rg_num(rg_text: str) -> str:
+    m = _RG_NUM_RE.search((rg_text or "").strip())
+    if not m:
+        return ""
+    return m.group(1) or m.group(2) or ""
+
+
+def _clean_box_for_tree(box_text: str) -> str:
+    """從箱號文字抽出主箱號供左樹顯示（例如 'Box 15 [Old Box 5]' -> 'Box 15'）。"""
+    s = (box_text or "").strip()
+    if not s:
+        return ""
+    # 移除方括號或圓括號中的舊箱／備註說明
+    main = re.sub(r"\s*[\[(（][^\])）]*[\])）]", "", s).strip()
+    main = re.sub(r"^(?:BOX|Box|box)\s*", "", main).strip()
+    if not main:
+        return ""
+    return f"Box {main}"
+
+
+def normalize_nara_record(
+    raw: dict[str, Any] | None,
+    active_nara_tags: list[dict[str, Any]] | None = None,
+) -> dict[str, str]:
+    """將 metadata_json['nara'] 與既有 nara 標籤整併為標準八格物件（未填一律空字串）。"""
+    src = raw if isinstance(raw, dict) else {}
+    rec: dict[str, str] = {}
+    for k in NARA_FIELD_KEYS:
+        val = src.get(k)
+        rec[k] = str(val).strip() if val is not None else ""
+
+    # 舊庫相容：若 metadata_json['nara'] 缺上層座標，從文件啟用的 nara 標籤補齊
+    if active_nara_tags:
+        by_lvl = {int(t.get("level") or 0): str(t.get("name") or "").strip() for t in active_nara_tags if not t.get("removed")}
+        l1 = by_lvl.get(1, "")
+        l2 = by_lvl.get(2, "")
+        l3 = by_lvl.get(3, "")
+        if l1 and not rec["rg"]:
+            if "｜" in l1:
+                left, right = l1.split("｜", 1)
+                rec["rg"] = left.strip()
+                if not rec["rg_name"]:
+                    rec["rg_name"] = right.strip()
+            else:
+                rec["rg"] = l1
+        if l2 and not rec["series_name"]:
+            if "｜" in l2:
+                left, right = l2.split("｜", 1)
+                if not rec["series_code"]:
+                    rec["series_code"] = left.strip()
+                rec["series_name"] = right.strip()
+            else:
+                rec["series_name"] = l2
+        if l3 and not rec["box"]:
+            rec["box"] = re.sub(r"^(?:BOX|Box|box)\s*", "", l3).strip()
+
+    has_content = any(rec[k] for k in NARA_CONTENT_KEYS)
+    if rec["verification_status"] not in NARA_ALLOWED_STATUSES:
+        rec["verification_status"] = ""
+    if not rec["verification_status"] and has_content:
+        rec["verification_status"] = "inferred" if rec["inferred_from"] else "manual"
+    if not has_content:
+        rec["verification_status"] = ""
+    return rec
+
+
+def build_nara_tag_path_from_record(rec: dict[str, str]) -> list[str]:
+    """由八格著錄派生左欄 NARA 篩選樹三層標籤（RG → Series → Box）。"""
+    rg_raw = (rec.get("rg") or "").strip()
+    rg_name = (rec.get("rg_name") or "").strip()
+    if not rg_raw:
+        return []
+
+    rg_num = _extract_rg_num(rg_raw)
+    rg_info = RG_REGISTRY.get(rg_num) if rg_num else None
+    if rg_info and (
+        not rg_name
+        or rg_name == rg_info["name_en"]
+        or rg_name in rg_info["label"]
+    ):
+        rg_label = rg_info["label"]
+    elif rg_name and rg_name not in rg_raw:
+        rg_label = f"{rg_raw}｜{rg_name}"
+    else:
+        rg_label = rg_raw
+
+    parts = [rg_label]
+
+    series_code = (rec.get("series_code") or "").strip().upper()
+    series_name = (rec.get("series_name") or "").strip()
+    series_naid = (rec.get("series_naid") or "").strip()
+    s_info = SERIES_REGISTRY.get((rg_num, series_code)) if (rg_num and series_code) else None
+    if s_info and (
+        not series_name
+        or series_name == s_info["name_en"]
+        or series_name in s_info["label"]
+    ):
+        series_label = s_info["label"]
+    elif series_code and series_name:
+        series_label = series_name if series_name.upper().startswith(series_code) else f"{series_code}｜{series_name}"
+    elif series_name:
+        series_label = series_name
+    elif series_code:
+        series_label = series_code
+    elif series_naid:
+        series_label = f"Series {series_naid}"
+    else:
+        series_label = ""
+
+    if series_label:
+        parts.append(series_label)
+        box_label = _clean_box_for_tree(rec.get("box") or "")
+        if box_label:
+            parts.append(box_label)
+
+    return parts
+
+
+def update_document_nara_metadata(
+    conn: sqlite3.Connection,
+    document_id: int,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """更新單份文件的 NARA 八格著錄並自動同步左欄 NARA 層級標籤。"""
+    row = conn.execute(
+        "SELECT id, metadata_json FROM documents WHERE id = ?",
+        (document_id,),
+    ).fetchone()
+    if row is None:
+        raise KeyError(f"找不到文件 {document_id}")
+
+    try:
+        meta = json.loads(row["metadata_json"] or "{}")
+        if not isinstance(meta, dict):
+            meta = {}
+    except json.JSONDecodeError:
+        meta = {}
+
+    prev_nara = meta.get("nara") if isinstance(meta.get("nara"), dict) else {}
+
+    cleaned: dict[str, str] = {}
+    for k in NARA_FIELD_KEYS:
+        if k in payload:
+            raw_val = payload.get(k)
+            cleaned[k] = str(raw_val).strip() if raw_val is not None else ""
+        else:
+            prev_val = prev_nara.get(k)
+            cleaned[k] = str(prev_val).strip() if prev_val is not None else ""
+
+    cleaned["record_group_naid"] = _normalize_naid(cleaned["record_group_naid"], "全宗 RG NAID")
+    cleaned["series_naid"] = _normalize_naid(cleaned["series_naid"], "Series NAID")
+    cleaned["file_unit_naid"] = _normalize_naid(cleaned["file_unit_naid"], "File Unit NAID")
+    cleaned["item_naid"] = _normalize_naid(cleaned["item_naid"], "Item NAID")
+
+    # 若 RG 填了純數字（如 '59'），標準化為 'RG 59'
+    if cleaned["rg"].isdigit():
+        cleaned["rg"] = f"RG {cleaned['rg']}"
+
+    has_content = any(cleaned[k] for k in NARA_CONTENT_KEYS)
+    req_status = str(payload.get("verification_status", "") or "").strip() if "verification_status" in payload else cleaned["verification_status"]
+    if req_status not in NARA_ALLOWED_STATUSES:
+        raise ValueError(f"無效的查證狀態：{req_status}")
+    if not has_content:
+        cleaned["verification_status"] = ""
+    elif req_status:
+        cleaned["verification_status"] = req_status
+    else:
+        cleaned["verification_status"] = "manual"
+
+    # 只保存非空欄位進 metadata_json["nara"]
+    compact_nara = {k: v for k, v in cleaned.items() if v}
+    if compact_nara:
+        meta["nara"] = compact_nara
+    else:
+        meta.pop("nara", None)
+
+    conn.execute(
+        "UPDATE documents SET metadata_json = ?, updated_at = datetime('now') WHERE id = ?",
+        (json.dumps(meta, ensure_ascii=False), document_id),
+    )
+
+    # 同步左欄 NARA 層級標籤（單一來源驅動）
+    conn.execute(
+        """
+        DELETE FROM document_tags
+        WHERE document_id = ?
+          AND tag_id IN (SELECT id FROM tags WHERE kind = 'nara')
+        """,
+        (document_id,),
+    )
+    nara_path = build_nara_tag_path_from_record(cleaned)
+    parent_id: int | None = None
+    for idx, seg in enumerate(nara_path, start=1):
+        tid = ensure_tag(conn, seg, kind="nara", parent_id=parent_id)
+        conn.execute(
+            """
+            INSERT INTO document_tags (document_id, tag_id, source, removed, level, updated_at)
+            VALUES (?, ?, 'manual', 0, ?, datetime('now'))
+            ON CONFLICT(document_id, tag_id) DO UPDATE SET
+                source = 'manual',
+                removed = 0,
+                level = excluded.level,
+                updated_at = datetime('now')
+            """,
+            (document_id, tid, idx),
+        )
+        parent_id = tid
+
+    # 清理不再被任何文件引用且無子節點的孤立 nara 標籤（由葉往根清）
+    for _ in range(4):
+        cur = conn.execute(
+            """
+            DELETE FROM tags
+            WHERE kind = 'nara'
+              AND id NOT IN (SELECT DISTINCT tag_id FROM document_tags)
+              AND id NOT IN (SELECT DISTINCT parent_id FROM tags WHERE parent_id IS NOT NULL)
+            """
+        )
+        if cur.rowcount == 0:
+            break
+
+    sync_tag_levels(conn, "nara")
+
+    return {
+        "nara": normalize_nara_record(compact_nara),
+        "nara_path": nara_path,
+    }
 
 
 @dataclass
@@ -372,7 +661,10 @@ def populate_nara_tags(
         except json.JSONDecodeError:
             meta = {}
         nara_meta = info.to_metadata()
-        if nara_meta:
+        existing_nara = meta.get("nara") if isinstance(meta.get("nara"), dict) else {}
+        existing_status = str(existing_nara.get("verification_status") or "").strip()
+        if nara_meta and existing_status not in ("verified", "manual"):
+            nara_meta["verification_status"] = "inferred"
             meta["nara"] = nara_meta
             conn.execute(
                 "UPDATE documents SET metadata_json = ?, updated_at = datetime('now') WHERE id = ?",

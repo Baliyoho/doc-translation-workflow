@@ -1,6 +1,6 @@
 # ARCHITECTURE — 文檔翻譯工作流 由什麼組成
 
-> 最後更新：2026-12-20（新增 NARA 歸類查核指引與唯讀工具索引）
+> 最後更新：2026-12-20（新增 NARA 雙軌層級互動圖索引）
 
 本檔是找東西的起點：這個專案由什麼組成、東西放哪、要找什麼看哪份、哪一份是權威版。規則在 [AGENTS.md](AGENTS.md)，現在做到哪在 [HANDOFF.md](HANDOFF.md)，兩者都不在這裡重述。
 
@@ -21,7 +21,7 @@
 | R1d 的識別、升級及重匯設計 | [設計依據](docs/rationale.md#r1d-portability)、[名詞](docs/glossary.md#典藏與引用)、[升級與還原](README.md#既有資料庫首次升級) |
 | 標準化文檔翻譯工作流的現行架構與資料規格 | [docs/workflow-design.md](docs/workflow-design.md)（權威版） |
 | 查一份文件屬於哪個 NARA 系列、哪一箱或案卷，核對分類程式推斷 | [nara-verify 查核指引](.claude/skills/nara-verify/SKILL.md)（[Codex 指標](.agents/skills/nara-verify/SKILL.md)）與 [JSONL 唯讀查詢](.claude/skills/nara-verify/lookup.py) |
-| 美國國家檔案（NARA）命名、歸檔層級與編號原則 | [docs/nara歸檔規範.md](docs/nara歸檔規範.md) |
+| 美國國家檔案（NARA）命名、歸檔層級與編號原則 | [docs/nara歸檔規範.md](docs/nara歸檔規範.md)（[互動層級與調卷對照圖](docs/diagrams/nara-hierarchy.html)） |
 | 新內容該寫進哪份、每份文件怎麼寫 | [docs/doc-guide.md](docs/doc-guide.md) |
 | 接棒、交棒與同步的逐步程序 | [.bootstrap/handoff/SKILL.md](.bootstrap/handoff/SKILL.md) |
 | 整理專案結構與文件的自檢報告（不查交接） | 目前無進行中的檢查。使用者說「自檢」或「覆核」時照 [.bootstrap/self-check/SKILL.md](.bootstrap/self-check/SKILL.md) 執行，報告放 `docs/check/` |
@@ -80,14 +80,14 @@
 |---|---|---|---|
 | `src/portability.py` | R1d 典藏身分、SQLite 快照、結構升級、專案設定、處理與修訂紀錄 | 由 `db.connect` 和入庫工具呼叫 | Python 標準函式庫 |
 | `src/db.py` | SQLite + FTS5 資料庫初始化、遷移、三軌標籤（`curated`／`folder`／`nara` 父子樹）防覆蓋、CJK bigram 檢索與全文查詢 | `from db import connect` | Python 3.12+（`sqlite3`） |
-| `src/nara_classify.py` | 依 `docs/nara歸檔規範.md` 與程式內的候選對照表，自檔名／路徑／首頁 OCR 推斷 `RG → Series → Box` 層級標籤與 `metadata_json["nara"]` | `python3 -X utf8 src/nara_classify.py --data-root pilot_data` | `src/db.py`、`src/export_md.py` |
+| `src/nara_classify.py` | 依 `docs/nara歸檔規範.md` 與程式內的候選對照表，自檔名／路徑／首頁 OCR 推斷 `RG → Series → Box` 層級標籤，並提供八格 `metadata_json["nara"]` 正規化、更新與左樹單一來源同步 | `python3 -X utf8 src/nara_classify.py --data-root pilot_data` | `src/db.py`、`src/export_md.py` |
 | `src/storage.py` | `MediaStorage` 媒體讀取抽象層（本機／NAS 檔案系統＋物件儲存 URL 前綴預留介面） | `from storage import LocalMediaStorage` | Python 3.12+ |
 | `src/ingest.py` | 方案 3-2 唯讀入庫掃描器（`Document` 切分、父資料夾轉 `tags`、自然排序、重複檔名標記、專案設定及同路徑影像指紋檢查） | `python3 src/ingest.py --media-root ... --db ...` | `src/db.py`、Pillow |
 | `src/export_md.py` | 由 SQLite 零成本匯出 Agent 友善純文字衍生層（`docs_md/` 含 `INDEX.md`、`glossary.md`、`en/`、`zh/`） | `python3 -X utf8 src/export_md.py --data-root ...` | `src/db.py` |
 | `src/import_raw_runs.py` | 由 `raw_runs/` 回填既有庫的 OCR 與機譯（保留區塊 UUID 和人工修訂，衝突時回滾）並同步 `docs_md/` | `python3 -X utf8 src/import_raw_runs.py --data-root ...` | `src/db.py`、`src/export_md.py` |
 | `src/archive_cli.py` | Agent 與終端機查詢及彈性標籤管理 CLI（`stats`、`tags`、`docs`、`search`、`show`、`tag`、`glossary`、`export-md`） | `python3 -X utf8 src/archive_cli.py --help` | `src/db.py`、`src/export_md.py` |
-| `src/server.py` | 零外部相依薄後端 Web 服務（REST API、FTS5 檢索、人工校對寫回、標籤編輯與媒體串流） | `python3 -X utf8 src/server.py --data-root pilot_data` | `src/db.py`、`src/storage.py`、`src/export_md.py` |
-| `src/web/` | 瀏覽器動態疊層輕量殼前端（`index.html`、`styles.css`、`app.js`：點擊切換／並排對照、自適應字級、檢索高亮、左欄「NARA分類」三層樹＋「目錄樹」與雙向可拖曳調整尺寸、右欄標籤編輯） | 由 `src/server.py` 提供於 `/` 與 `/static/` | 現代瀏覽器 |
+| `src/server.py` | 零外部相依薄後端 Web 服務（REST API、FTS5 檢索、人工校對寫回、NARA 八格表讀寫與左樹同步、標籤編輯與媒體串流） | `python3 -X utf8 src/server.py --data-root pilot_data` | `src/db.py`、`src/nara_classify.py`、`src/storage.py`、`src/export_md.py` |
+| `src/web/` | 瀏覽器動態疊層輕量殼前端（`index.html`、`styles.css`、`app.js`：點擊切換／並排對照、自適應字級、檢索高亮、左欄「NARA分類」三層樹＋「目錄樹」與雙向可拖曳調整尺寸、右欄 NARA 八格著錄與調卷表＋資料夾標籤編輯） | 由 `src/server.py` 提供於 `/` 與 `/static/` | 現代瀏覽器 |
 | `tests/test_portability.py` | R1d 升級與快照、搬遷、來源核對、校訂保護和 CLI／Markdown 引用測試 | `python3 -X utf8 -m unittest discover -s tests -p test_portability.py` | Python 3.12+、Pillow |
 | `tests/test_r3_viewer_cli.py` | R3 端對端自動化測試（資料庫遷移、標籤防覆蓋、FTS5、`docs_md`、CLI、薄後端 API 與路徑穿越安全檢查） | `python3 -X utf8 -m unittest discover -s tests -v` | Python 3.12+（`unittest`） |
 | `tests/test_nara_classify.py` | NARA 層級分類推斷規則（單件優先、年份排除、缺層留空）、資料庫寫入與 `/api/tags` 回傳測試 | `python3 -X utf8 -m unittest discover -s tests -v` | Python 3.12+（`unittest`） |

@@ -38,6 +38,7 @@ from db import (
     set_folder_tag_parent,
 )
 from export_md import doc_filename, export_docs_md
+from nara_classify import normalize_nara_record, update_document_nara_metadata
 from storage import LocalMediaStorage, MediaStorage, PrefixUrlMediaStorage
 
 REPO_ROOT = _SRC_DIR.parent
@@ -407,6 +408,16 @@ def make_handler(ctx: AppContext):
                             item["path"] = item["name"]
                         doc_tags.append(item)
                     doc["tags"] = doc_tags
+                    try:
+                        meta_obj = json.loads(doc.get("metadata_json") or "{}")
+                        if not isinstance(meta_obj, dict):
+                            meta_obj = {}
+                    except json.JSONDecodeError:
+                        meta_obj = {}
+                    doc["nara"] = normalize_nara_record(
+                        meta_obj.get("nara"),
+                        [t for t in doc_tags if t["kind"] == "nara"],
+                    )
                     doc["pages"] = [
                         dict(r)
                         for r in conn.execute(
@@ -590,6 +601,35 @@ def make_handler(ctx: AppContext):
 
             try:
                 body = self._read_json_body()
+                m_doc_nara = re.fullmatch(r"/api/documents/(\d+)/nara", path)
+                if m_doc_nara:
+                    did = int(m_doc_nara.group(1))
+                    with ctx.write_lock:
+                        conn = ctx.db()
+                        try:
+                            res = update_document_nara_metadata(conn, did, body)
+                            conn.commit()
+                        except KeyError as exc:
+                            conn.rollback()
+                            self._send_error_json(404, str(exc))
+                            return
+                        except Exception:
+                            conn.rollback()
+                            raise
+                        finally:
+                            conn.close()
+                        sync_info = ctx.maybe_sync_md(doc_ids=[did])
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "document_id": did,
+                            "nara": res["nara"],
+                            "nara_path": res["nara_path"],
+                            "docs_md_sync": sync_info,
+                        }
+                    )
+                    return
+
                 m_tag_patch = re.fullmatch(r"/api/tags/(\d+)", path)
                 if m_tag_patch:
                     tid = int(m_tag_patch.group(1))

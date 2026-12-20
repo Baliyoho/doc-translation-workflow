@@ -1174,6 +1174,189 @@ textarea.editor:focus {
   word-break: break-all;
 }
 
+/* NARA 8-grid Inspector Card */
+.nara-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nara-status-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid #363e4f;
+  color: var(--muted);
+  background: rgba(148, 163, 184, 0.1);
+  white-space: nowrap;
+}
+
+.nara-status-badge.is-verified {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.nara-status-badge.is-inferred {
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.nara-status-badge.is-manual {
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.45);
+  background: rgba(59, 130, 246, 0.14);
+}
+
+.nara-grid-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.nara-group {
+  background: #0e1118;
+  border: 1px solid #262d3d;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.nara-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  margin-bottom: 4px;
+}
+
+.nara-group-title.is-catalog {
+  color: #93c5fd;
+}
+
+.nara-group-title.is-hms {
+  color: #5eead4;
+}
+
+.nara-grid-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+  padding: 4px 0;
+  border-top: 1px dashed #232938;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.nara-grid-row:first-child,
+.nara-group-title + .nara-grid-row {
+  border-top: 0;
+  padding-top: 1px;
+}
+
+.nara-grid-label {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nara-grid-label.is-rg {
+  color: #a5b4fc;
+}
+
+.nara-grid-val {
+  color: var(--text);
+  word-break: break-word;
+}
+
+.nara-naid-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #60a5fa;
+  text-decoration: none;
+  margin-right: 4px;
+}
+
+.nara-naid-link:hover {
+  text-decoration: underline;
+  color: #93c5fd;
+}
+
+.nara-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 6px;
+}
+
+.nara-edit-section {
+  background: #0e1118;
+  border: 1px solid #262d3d;
+  border-radius: 6px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.nara-edit-row {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+
+.nara-edit-row label {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.nara-edit-pair {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+
+.nara-edit-input,
+.nara-edit-select {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid #363e4f;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.nara-edit-input:focus,
+.nara-edit-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.nara-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.nara-edit-hint {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
 .toast {
   position: fixed;
   bottom: 38px;

@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NARA 官方目錄系統 × 實體庫房與調卷 — 獨立雙軌與 M:N 交叉參照圖</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-soft: #f1f5f9;
+      --border: #cbd5e1;
+      --card-border: #e2e8f0;
+      --fg: #0f172a;
+      --muted: #475569;
+      --primary: #1d4ed8;
+      --primary-soft: rgba(29, 78, 216, 0.08);
+      --primary-fg: #ffffff;
+      --teal: #0f766e;
+      --warning: #b45309;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0b1120;
+        --surface: #111827;
+        --surface-soft: #1e293b;
+        --border: #475569;
+        --card-border: #334155;
+        --fg: #f1f5f9;
+        --muted: #94a3b8;
+        --primary: #60a5fa;
+        --primary-soft: rgba(96, 165, 250, 0.12);
+        --primary-fg: #0b1120;
+        --teal: #2dd4bf;
+        --warning: #fbbf24;
+        --shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-soft: #1e293b;
+      --border: #475569;
+      --card-border: #334155;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #60a5fa;
+      --primary-soft: rgba(96, 165, 250, 0.12);
+      --primary-fg: #0b1120;
+      --teal: #2dd4bf;
+      --warning: #fbbf24;
+      --shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 24px 16px 32px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 16px;
+      margin-bottom: 14px;
+    }
+
+    .header h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .header-meta a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    .header-meta a:hover {
+      text-decoration: underline;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 12px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--card-border);
+      background: var(--surface-soft);
+      color: var(--fg);
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+
+    .btn:hover {
+      border-color: var(--primary);
+    }
+
+    .btn.is-active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .theme-btn {
+      padding: 4px 9px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .diagram-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    svg#diagram {
+      width: 100%;
+      min-width: 680px;
+      height: auto;
+      display: block;
+      user-select: none;
+    }
+
+    .node-group {
+      cursor: pointer;
+      transition: opacity 180ms ease;
+      outline: none;
+    }
+
+    .node-group:hover .node-rect,
+    .node-group:focus-visible .node-rect {
+      filter: brightness(0.97);
+      stroke-width: 2.4px;
+    }
+
+    .edge-group {
+      transition: opacity 180ms ease;
+    }
+
+    .dimmed {
+      opacity: 0.22;
+    }
+
+    .active-ring {
+      stroke-width: 2.6px !important;
+    }
+
+    .info-bar {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--card-border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px 10px;
+      font-size: 13px;
+    }
+
+    .info-tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface-soft);
+      border: 1px solid var(--card-border);
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .info-text {
+      color: var(--fg);
+      flex: 1 1 360px;
+    }
+
+    .footnote {
+      margin-top: 12px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="header">
+      <h1>NARA 官方目錄系統 × 實體庫房與調卷（交互關係圖）</h1>
+      <div class="header-meta">
+        <span>搭配閱讀：<a href="../nara歸檔規範.md">docs/nara歸檔規範.md</a></span>
+        <button id="theme-toggle" type="button" class="btn theme-btn" aria-label="切換深淺色主題">切換主題</button>
+      </div>
+    </header>
+
+    <section class="card" aria-label="NARA 雙軌層級互動圖">
+      <div class="toolbar">
+        <div class="btn-group" role="tablist" aria-label="情境切換">
+          <button type="button" data-mode="all" class="btn mode-btn">全覽（RG 共用＋以下獨立）</button>
+          <button type="button" data-mode="series-only" class="btn mode-btn">例 1：僅到 Series（RG 84 台北）</button>
+          <button type="button" data-mode="mn-entry" class="btn mode-btn">例 2：M:N 交叉（Entry ↔ Series）</button>
+          <button type="button" data-mode="file-unit" class="btn mode-btn">例 3：有建案卷（RG 59／RG 469）</button>
+        </div>
+        <div class="toolbar-right">
+          <span>點擊任一節點查看規則</span>
+        </div>
+      </div>
+
+      <div class="diagram-wrap">
+        <svg id="diagram" viewBox="0 0 760 344" role="img" aria-label="NARA 官方目錄系統與實體庫房調卷交互關係圖">
+          <defs>
+            <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--muted)" />
+            </marker>
+            <marker id="arr-primary" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--primary)" />
+            </marker>
+            <marker id="arr-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--warning)" />
+            </marker>
+          </defs>
+
+          <!-- 頂部唯一共用起點：Record Group / Collection -->
+          <g id="TOP-RG" class="node-group" data-node="TOP-RG" tabindex="0" role="button" aria-label="Record Group / Collection（實體館藏唯一 1:1 共用起點）">
+            <rect class="node-rect" x="6" y="6" width="748" height="48" rx="10" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="1.8" />
+            <text x="22" y="27" font-size="13" font-weight="700" fill="var(--fg)">Record Group / Collection（全宗／收藏集）</text>
+            <text id="TOP-RG-sub" x="22" y="44" font-size="12" fill="var(--muted)">實體館藏在兩套系統的唯一 1 : 1 共用起點（如 RG 469、RG 84、RG 59）</text>
+            <rect x="598" y="18" width="140" height="22" rx="11" fill="var(--surface)" stroke="var(--primary)" stroke-width="1.2" />
+            <text x="668" y="33" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">唯一 1 : 1 共用層</text>
+          </g>
+
+          <!-- 分岔線：RG 以下分成兩套各自獨立的系統 -->
+          <g id="split-arrows" class="edge-group">
+            <line x1="152" y1="54" x2="152" y2="79" stroke="var(--primary)" stroke-width="1.8" marker-end="url(#arr-primary)" />
+            <line x1="608" y1="54" x2="608" y2="79" stroke="var(--teal)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+            <text x="380" y="72" text-anchor="middle" font-size="12" font-weight="600" fill="var(--muted)">RG 以下各自獨立演化，各層間均為 M : N 交叉參照</text>
+          </g>
+
+          <!-- 左欄獨立系統容器：官方目錄系統 -->
+          <rect x="6" y="82" width="286" height="256" rx="10" fill="var(--surface-soft)" fill-opacity="0.72" stroke="var(--card-border)" stroke-width="1" />
+          <text x="20" y="103" font-size="13" font-weight="700" fill="var(--primary)">官方目錄系統（Catalog 邏輯著錄）</text>
+
+          <!-- 右欄獨立系統容器：實體庫房與調卷 -->
+          <rect x="468" y="82" width="286" height="256" rx="10" fill="var(--surface-soft)" fill-opacity="0.72" stroke="var(--card-border)" stroke-width="1" />
+          <text x="482" y="103" font-size="13" font-weight="700" fill="var(--teal)">實體庫房與調卷（HMS 物理存放）</text>
+
+          <!-- 左欄垂直階層箭頭 -->
+          <g id="left-arrows" class="edge-group">
+            <line x1="152" y1="164" x2="152" y2="180" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#arr-muted)" />
+            <line x1="152" y1="232" x2="152" y2="248" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#arr-muted)" />
+            <!-- Item 可直接隸屬 Series 的旁路線 -->
+            <path d="M 28 139 L 15 139 L 15 275 L 26 275" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#arr-muted)" />
+          </g>
+
+          <!-- 右欄垂直階層箭頭 -->
+          <g id="right-arrows" class="edge-group">
+            <line x1="608" y1="164" x2="608" y2="178" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-muted)" />
+            <line x1="608" y1="220" x2="608" y2="232" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-muted)" />
+            <line x1="608" y1="270" x2="608" y2="282" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-muted)" />
+          </g>
+
+          <!-- 中間跨系統 M:N 交叉參照線 -->
+          <g id="edge-ser-ent" class="edge-group">
+            <line x1="278" y1="139" x2="482" y2="139" stroke="var(--primary)" stroke-width="1.8" stroke-dasharray="5 3" marker-start="url(#arr-primary)" marker-end="url(#arr-primary)" />
+            <rect x="317" y="114" width="126" height="20" rx="10" fill="var(--surface)" stroke="var(--primary)" stroke-width="1.2" />
+            <text x="380" y="128" text-anchor="middle" font-size="12" font-weight="600" fill="var(--primary)">M : N 控制號互指</text>
+          </g>
+
+          <g id="edge-container" class="edge-group">
+            <path d="M 278 154 C 350 154, 410 193, 482 193" fill="none" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#arr-warn)" />
+            <path d="M 278 200 L 482 200" fill="none" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#arr-warn)" />
+            <path d="M 278 262 C 355 262, 410 207, 482 207" fill="none" stroke="var(--warning)" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arr-warn)" />
+            <rect x="311" y="170" width="138" height="21" rx="10.5" fill="var(--surface)" stroke="var(--warning)" stroke-width="1.2" />
+            <text x="380" y="184.5" text-anchor="middle" font-size="12" font-weight="600" fill="var(--warning)">Container ID（M : N）</text>
+          </g>
+
+          <g id="edge-fu-fld" class="edge-group">
+            <path d="M 278 220 C 355 220, 405 251, 482 251" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="3 3" />
+            <rect x="322" y="231" width="116" height="19" rx="9.5" fill="var(--surface)" stroke="var(--card-border)" />
+            <text x="380" y="244.5" text-anchor="middle" font-size="12" fill="var(--muted)">M : N（1卷可多夾）</text>
+          </g>
+
+          <g id="edge-item-doc" class="edge-group">
+            <path d="M 278 284 C 360 284, 405 301, 482 301" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="3 3" />
+            <rect x="325" y="284" width="110" height="19" rx="9.5" fill="var(--surface)" stroke="var(--card-border)" />
+            <text x="380" y="297.5" text-anchor="middle" font-size="12" fill="var(--muted)">多數無對應 Item</text>
+          </g>
+
+          <!-- 左欄節點 -->
+          <g id="L-SER" class="node-group" data-node="L-SER" tabindex="0" role="button" aria-label="Series（系列）">
+            <rect class="node-rect" x="28" y="114" width="250" height="50" rx="8" fill="var(--surface)" stroke="var(--primary)" stroke-width="1.8" />
+            <text x="40" y="134" font-size="12.5" font-weight="700" fill="var(--fg)">Series（系列）★主要編目層</text>
+            <text id="L-SER-sub" x="40" y="152" font-size="12" fill="var(--muted)">具 Series NAID（多數檔案停於此）</text>
+          </g>
+
+          <g id="L-FU" class="node-group" data-node="L-FU" tabindex="0" role="button" aria-label="File Unit（案卷）">
+            <rect class="node-rect" x="28" y="182" width="250" height="50" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" stroke-dasharray="5 3" />
+            <text x="40" y="202" font-size="12.5" font-weight="600" fill="var(--fg)">File Unit（案卷）［選填］</text>
+            <text id="L-FU-sub" x="40" y="220" font-size="12" fill="var(--muted)">具 File Unit NAID（部分系列有建）</text>
+          </g>
+
+          <g id="L-ITEM" class="node-group" data-node="L-ITEM" tabindex="0" role="button" aria-label="Item（單件）">
+            <rect class="node-rect" x="28" y="250" width="250" height="50" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" stroke-dasharray="5 3" />
+            <text x="40" y="270" font-size="12.5" font-weight="600" fill="var(--fg)">Item（單件）［選填］</text>
+            <text x="40" y="288" font-size="12" fill="var(--muted)">具 Item NAID（紙本公文極少建目）</text>
+          </g>
+
+          <text x="18" y="324" font-size="12" fill="var(--muted)">※ 數位影像掛在 File Unit / Item（不掛 Series）</text>
+
+          <!-- 右欄節點 -->
+          <g id="R-ENT" class="node-group" data-node="R-ENT" tabindex="0" role="button" aria-label="HMS / MLR Entry（清冊條目）">
+            <rect class="node-rect" x="482" y="114" width="250" height="50" rx="8" fill="var(--surface)" stroke="var(--teal)" stroke-width="1.8" />
+            <text x="494" y="134" font-size="12.5" font-weight="700" fill="var(--fg)">HMS / MLR Entry（清冊條目）</text>
+            <text id="R-ENT-sub" x="494" y="152" font-size="12" fill="var(--muted)">條目號（如 UD 409、UD 3257、A1 5220）</text>
+          </g>
+
+          <g id="R-BOX" class="node-group" data-node="R-BOX" tabindex="0" role="button" aria-label="Box（實體箱 / Container ID）">
+            <rect class="node-rect" x="482" y="180" width="250" height="40" rx="8" fill="var(--surface)" stroke="var(--warning)" stroke-width="1.8" />
+            <text x="494" y="197" font-size="12.5" font-weight="700" fill="var(--fg)">Box（實體箱 / Container ID）</text>
+            <text id="R-BOX-sub" x="494" y="213" font-size="12" fill="var(--muted)">非目錄層級；依 Entry 編箱，可能重編</text>
+          </g>
+
+          <g id="R-FLD" class="node-group" data-node="R-FLD" tabindex="0" role="button" aria-label="Folder（實體資料夾）">
+            <rect class="node-rect" x="482" y="232" width="250" height="38" rx="8" fill="var(--surface)" stroke="var(--teal)" stroke-width="1.4" />
+            <text x="494" y="248" font-size="12.5" font-weight="600" fill="var(--fg)">Folder（實體資料夾）</text>
+            <text x="494" y="264" font-size="12" fill="var(--muted)">封套原題／夾號（無獨立 NAID）</text>
+          </g>
+
+          <g id="R-DOC" class="node-group" data-node="R-DOC" tabindex="0" role="button" aria-label="單份公文／紙頁">
+            <rect class="node-rect" x="482" y="282" width="250" height="38" rx="8" fill="var(--surface)" stroke="var(--teal)" stroke-width="1.4" />
+            <text x="494" y="298" font-size="12.5" font-weight="600" fill="var(--fg)">單份公文／紙頁</text>
+            <text x="494" y="314" font-size="12" fill="var(--muted)">靠檔號、日期、NND、本地 UUID 定位</text>
+          </g>
+        </svg>
+      </div>
+
+      <div id="info-bar" class="info-bar" aria-live="polite">
+        <span id="info-tag" class="info-tag">全覽</span>
+        <span id="info-text" class="info-text">就非電子實體館藏而言，只有最上層 RG／Collection 是嚴格 1 : 1 同級同名共用；以下 Catalog（邏輯著錄）與 HMS（實體庫房）各自獨立演化，各層間為 M : N 交叉參照或無對應。</span>
+      </div>
+    </section>
+
+    <p class="footnote">
+      依據 NARA National Archives Catalog Data Model、LCDRG（Container ID／Variant Control Number／Object Description）、2026-12-20 官網即時頁面查核與本機官方系列 JSONL 快照整理；本檔零外部相依，可直接以瀏覽器離線開啟。
+    </p>
+  </main>
+
+  <script>
+    const ALL_IDS = [
+      'TOP-RG','split-arrows',
+      'L-SER','L-FU','L-ITEM',
+      'R-ENT','R-BOX','R-FLD','R-DOC',
+      'edge-ser-ent','edge-container','edge-fu-fld','edge-item-doc',
+      'left-arrows','right-arrows'
+    ];
+
+    const MODES = {
+      'all': {
+        active: ALL_IDS,
+        tag: '全覽',
+        text: '就非電子實體館藏而言，只有最上層 RG／Collection 是嚴格 1 : 1 同級同名共用；以下 Catalog（邏輯著錄）與 HMS（實體庫房）各自獨立演化，各層間為 M : N 交叉參照或無對應。',
+        subs: {
+          'TOP-RG-sub': '實體館藏在兩套系統的唯一 1 : 1 共用起點（如 RG 469、RG 84、RG 59）',
+          'L-SER-sub': '具 Series NAID（多數檔案停於此）',
+          'L-FU-sub': '具 File Unit NAID（部分系列有建）',
+          'R-ENT-sub': '條目號（如 UD 409、UD 3257、A1 5220）',
+          'R-BOX-sub': '非目錄層級；依 Entry 編箱，可能重編'
+        }
+      },
+      'series-only': {
+        active: ['TOP-RG','split-arrows','L-SER','R-ENT','R-BOX','R-FLD','R-DOC','edge-ser-ent','edge-container','left-arrows','right-arrows'],
+        tag: '例 1：RG 84 台北（僅到 Series）',
+        text: '官網實測：RG 84 台北 General Records（NAID 1756590）僅編目到 Series（0 筆 File Unit），掛現行 UD 3257 與舊號 UD 3257A；實務依頁附 Container List（Box 1–25，如 Box 15 [Old Box 5]）→ Folder → 公文定位。',
+        subs: {
+          'TOP-RG-sub': 'RG 84｜國務院駐外使領館（實體館藏共用層）',
+          'L-SER-sub': '1756590｜台北 General Records（0 案卷）',
+          'L-FU-sub': '未建目（官網實測 0 筆 File Unit）',
+          'R-ENT-sub': '現行 UD 3257 ／ 舊號 UD 3257A',
+          'R-BOX-sub': 'Box 1–25 箱單（如 Box 15 [Old Box 5]）'
+        }
+      },
+      'mn-entry': {
+        active: ['TOP-RG','split-arrows','L-SER','R-ENT','R-BOX','edge-ser-ent','edge-container','right-arrows'],
+        tag: '例 2：M:N 交叉（Entry ↔ Series）',
+        text: '官網實測雙向多對多：1 Series→多現行 Entry 如 RG 59 2363845 同掛 A1 3118A、A1 3118B（本機 JSONL 快照：RG 84 有 121 筆、RG 469 有 8 筆）；1 現行 Entry→多 Series 如 RG 84 UD 2312 同指 1596905（13 卷）與 1597035（8 卷）（RG 84 現行 19 組／舊號 156 組、RG 469 現行 3 組／舊號 8 組）。',
+        subs: {
+          'TOP-RG-sub': '同 RG 內 Series 與現行 Entry 可多對多交叉',
+          'L-SER-sub': '2363845（1→多）；1596905、1597035',
+          'L-FU-sub': '1596905 有 13 卷；1597035 有 8 卷',
+          'R-ENT-sub': 'A1 3118A/B（多→1）；UD 2312（1→2）',
+          'R-BOX-sub': '依所屬清冊／箱單管理，可能重編箱號'
+        }
+      },
+      'file-unit': {
+        active: ['TOP-RG','split-arrows','L-SER','L-FU','R-ENT','R-BOX','R-FLD','R-DOC','edge-ser-ent','edge-container','edge-fu-fld','left-arrows','right-arrows'],
+        tag: '例 3：有建案卷（RG 59／RG 469）',
+        text: '官網實測：RG 59 案卷 220915323（父 2363845）在 Container 26、案卷 2291272（父 624490）在 Container 1，兩卷底下均無獨立 Item（0 筆）；另 RG 469 CTSF（1742009，UD 409）亦已建 1,795 筆 File Units（系列頁無箱單）。',
+        subs: {
+          'TOP-RG-sub': 'RG 59 國務院 ／ RG 469 對外援助機構',
+          'L-SER-sub': '2363845、624490；RG 469 1742009',
+          'L-FU-sub': '220915323（箱26）／2291272（箱1）',
+          'R-ENT-sub': 'A1 3118A/B、A1 5220；UD 409',
+          'R-BOX-sub': 'Container ID 26 / 1（1箱常裝多卷）'
+        }
+      }
+    };
+
+    const NODE_INFO = {
+      'TOP-RG': {
+        tag: 'Record Group / Collection',
+        rel: ['TOP-RG','split-arrows','L-SER','R-ENT'],
+        text: '全宗／收藏集（如 RG 469、RG 84、RG 59）。對非電子實體館藏而言，這是 Catalog 與 HMS 唯一嚴格 1 : 1 同級同名的共用起點（電子紀錄另由 ERA 管理）；以下兩套系統各自獨立運作。'
+      },
+      'L-SER': {
+        tag: 'Series（系列）',
+        rel: ['TOP-RG','split-arrows','L-SER','R-ENT','R-BOX','edge-ser-ent','edge-container'],
+        text: 'Catalog 的核心邏輯編目單位，具唯一 Series NAID，但不能直接掛 Digital Object。與右側 HMS Entry 為 M : N 交叉參照（可 1 Series 掛多現行 Entry，或 1 Entry 對多 Series）。'
+      },
+      'L-FU': {
+        tag: 'File Unit（案卷）',
+        rel: ['L-SER','L-FU','R-BOX','R-FLD','edge-container','edge-fu-fld','left-arrows'],
+        text: '邏輯上的一宗檔案（選填），可掛載 Digital Object。一件案卷可分裝多個實體 Folder 或跨多個 Box（M : N）；只有館方建目時才有 File Unit NAID（如 1742009 下有 1,795 卷）。'
+      },
+      'L-ITEM': {
+        tag: 'Item（單件）',
+        rel: ['L-SER','L-FU','L-ITEM','R-BOX','R-DOC','edge-container','edge-item-doc','left-arrows'],
+        text: '最小目錄單位（選填），可直接隸屬 Series 或 File Unit，並可掛載 Digital Object。紙本文字檔案極少逐件建目，因此多數單份公文沒有 Item NAID。'
+      },
+      'R-ENT': {
+        tag: 'HMS / MLR Entry',
+        rel: ['TOP-RG','split-arrows','L-SER','R-ENT','R-BOX','edge-ser-ent','right-arrows'],
+        text: '實體清冊／庫房條目號（如 UD 409、UD 3257、A1 3118A/B），在 Catalog 存於可重複的 Variant Control Number。與 Series 為 M : N 互指（本機快照：RG 84 現行 19 組／舊號 156 組、RG 469 現行 3 組／舊號 8 組共用同 Entry）。'
+      },
+      'R-BOX': {
+        tag: 'Box（Container ID）',
+        rel: ['L-SER','L-FU','L-ITEM','R-ENT','R-BOX','R-FLD','edge-container','right-arrows'],
+        text: '實體存放箱。在官方模型裡只是可掛在 Series／File Unit／Item 的 Container ID 屬性（M : N），依 Entry／清冊與移交批次（Accession）編箱，並可能因重編出現新舊箱號（如 1756590 的 Box 15 [Old Box 5]）。'
+      },
+      'R-FLD': {
+        tag: 'Folder（實體資料夾）',
+        rel: ['L-FU','R-BOX','R-FLD','R-DOC','edge-fu-fld','right-arrows'],
+        text: '箱內的實體紙夾。Folder List 雖可列出各夾標題，但不會替每夾配發 NAID；與邏輯 File Unit 為 M : N 對應，須原樣保留封套原題。'
+      },
+      'R-DOC': {
+        tag: '單份公文／紙頁',
+        rel: ['L-ITEM','R-FLD','R-DOC','edge-item-doc','right-arrows'],
+        text: '實際閱讀與翻譯的對象。在無 Item NAID 時，館外引用靠 RG＋Series＋Entry＋Box＋原檔號／日期／收發人定位，本系統內部靠永久 document_uid 識別。'
+      }
+    };
+
+    let currentMode = 'all';
+
+    function updateButtons() {
+      document.querySelectorAll('.mode-btn').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.mode === currentMode);
+      });
+    }
+
+    function applyHighlight(activeList, tag, text, activeNodeId = null) {
+      const set = new Set(activeList);
+      ALL_IDS.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle('dimmed', !set.has(id));
+        const rect = el.querySelector('.node-rect');
+        if (rect) rect.classList.toggle('active-ring', id === activeNodeId);
+      });
+      document.getElementById('info-tag').textContent = tag;
+      document.getElementById('info-text').textContent = text;
+    }
+
+    function setMode(mode) {
+      currentMode = mode;
+      const cfg = MODES[mode];
+      Object.entries(cfg.subs).forEach(([id, txt]) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = txt;
+      });
+      updateButtons();
+      applyHighlight(cfg.active, cfg.tag, cfg.text);
+    }
+
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => setMode(btn.dataset.mode));
+    });
+
+    function selectNode(node) {
+      const id = node.dataset.node;
+      const info = NODE_INFO[id];
+      if (!info) return;
+      applyHighlight(info.rel, info.tag, info.text, id);
+    }
+
+    document.querySelectorAll('.node-group').forEach(node => {
+      node.addEventListener('click', () => selectNode(node));
+      node.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectNode(node);
+        }
+      });
+    });
+
+    document.getElementById('theme-toggle').addEventListener('click', () => {
+      const root = document.documentElement;
+      const isDark = root.dataset.theme === 'dark' ||
+        (!root.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      root.dataset.theme = isDark ? 'light' : 'dark';
+    });
+
+    setMode('all');
+  </script>
+</body>
+</html>
