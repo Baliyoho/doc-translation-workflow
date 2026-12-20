@@ -1,6 +1,6 @@
 # 標準化文檔翻譯工作流設計（Workflow Design）
 
-> 最後更新：2026-12-20（釐清 R1d 底稿與快照用途）
+> 最後更新：2026-12-20（左右欄共用 NARA 分類）
 
 本檔記載本專案現行定案的系統設計規格（現況）；各決策的裁定經過與被否決選項見 [docs/history.md](history.md)，專案名詞對照見 [docs/glossary.md](glossary.md)。
 
@@ -21,10 +21,11 @@
 
 1. **`documents`（邏輯文件，最小管理與閱讀單位）**
    - 欄位：`id`、`title`、`collection`（資料集批次）、`source_rel_path`（原路徑溯源）、`group_key`（前綴分組鍵）、`page_count`、`metadata_json`（預留擴充欄，供待定的年代／RG-BOX 檔號／校對星標等欄位使用）、`created_at`、`updated_at`。
-2. **`tags` 與 `document_tags`（雙軌多對多標籤／父子樹驅動目錄樹）**
-   - **雙類命名空間（`tags.kind` ＋ `tags.parent_id`）**：將標籤明確拆為兩類且各自獨立（同類別同父節點下名稱唯一，不同父資料夾底下可允許同名子資料夾）：
-     1. **資料夾標籤（`folder`）＋父子關聯（`tags.parent_id`）**：入庫時自動依文件完整上層資料夾路徑建立父子鏈（`L1` → `L2` → `L3`… 層級由 `parent_id` 自動推算，含防循環檢查）；左欄「標籤瀏覽」、右欄「資料夾標籤」與「目錄樹」皆直接呈現明確的父子從屬關係。調整資料夾標籤的上層、增刪或改名／合併時，整棵目錄樹即時連動更新。
-     2. **正式標籤（`curated`）**：供使用者與後續規則建立的正式主題分類體系（無父節點，`level = 0`），於瀏覽介面、CLI 與 `docs_md/` 中皆與資料夾標籤清楚分組。
+2. **`tags` 與 `document_tags`（三類多對多標籤／父子樹驅動目錄樹）**
+   - **分類命名空間（`tags.kind` ＋ `tags.parent_id`）**：將標籤明確拆為三類且各自獨立（同類別同父節點下名稱唯一，不同父資料夾底下可允許同名子資料夾）：
+     1. **資料夾標籤（`folder`）＋父子關聯（`tags.parent_id`）**：入庫時自動依文件完整上層資料夾路徑建立父子鏈（`L1` → `L2` → `L3`… 層級由 `parent_id` 自動推算，含防循環檢查）；左欄「目錄樹」與右欄「資料夾標籤」皆直接呈現明確的父子從屬關係。調整資料夾標籤的上層、增刪或改名／合併時，整棵目錄樹即時連動更新。
+     2. **正式標籤（`curated`）**：供使用者與後續規則建立的正式主題分類體系（無父節點，`level = 0`），保留於 CLI、API 與 `docs_md/`。
+     3. **NARA分類（`nara`）**：右欄顯示目前文件在左欄分類樹中的 RG、系列及箱號，無對應時顯示「未分類」。右欄可按「⋯」指派既有分類或移除文件關聯，左欄同步更新。
    - **可調整與防覆蓋設計**：`document_tags` 記錄標籤來源（`source`：`folder`／`rule`／`manual`）、層級快取（`level`）與 `removed` 標記（人工移除後重掃不會還原），且標籤完全與 OCR／翻譯解耦（`raw_runs/` 與 `pages`／`blocks` 僅綁定 `document_id` 與原檔路徑）。日後調整標籤皆零 API 成本，調整後即時同步刷新 `docs_md/`。
 3. **`pages`（文件內各頁，流水線原子處理與斷點續跑單位）**
    - 欄位：`id`、`document_id`、`page_index`、`media_rel_path`（相對於 `DATA_ROOT/media/`）、`cache_rel_path`（已轉正 WebP 閱讀圖相對路徑）、`sha256`、`width`、`height`、`rotation`（`0 / 90 / 180 / 270`）、`duplicate_flag`、`ocr_status`、`translate_status`、`model_name`、`prompt_version`、`error_message`、`updated_at`。

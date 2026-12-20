@@ -4,7 +4,6 @@
   const state = {
     stats: null,
     tags: [],
-    curatedTags: [],
     folderTags: [],
     naraTags: [],
     documents: [],
@@ -25,7 +24,7 @@
     overlayMode: "zh", // "zh" | "orig"
     zoom: "fit", // "fit" | number (e.g. 1.0, 1.25)
     fontScale: 1.0, // 使用者微調覆蓋中文字級倍率
-    curatedTagEditMode: false, // 正式標籤平常唯讀，點「⋯」才進入編輯
+    naraTagEditMode: false, // NARA分類平常唯讀，點「⋯」才進入編輯
     folderTagEditMode: false, // 資料夾標籤平常唯讀，點「⋯」才進入編輯
   };
 
@@ -219,7 +218,6 @@
     ]);
     state.stats = stats;
     state.tags = tagsRes.tags || [];
-    state.curatedTags = tagsRes.curated || state.tags.filter((t) => t.kind === "curated");
     state.folderTags = tagsRes.folder || state.tags.filter((t) => t.kind === "folder");
     state.naraTags = tagsRes.nara || state.tags.filter((t) => t.kind === "nara");
     state.documents = docsRes.documents || [];
@@ -241,7 +239,6 @@
     ]);
     state.stats = stats;
     state.tags = tagsRes.tags || [];
-    state.curatedTags = tagsRes.curated || state.tags.filter((t) => t.kind === "curated");
     state.folderTags = tagsRes.folder || state.tags.filter((t) => t.kind === "folder");
     state.naraTags = tagsRes.nara || state.tags.filter((t) => t.kind === "nara");
     state.documents = docsRes.documents || [];
@@ -633,7 +630,7 @@
   async function openDocument(docId, pageIdx = 0, selectBlockId = null) {
     if (!state.currentDoc || state.currentDoc.id !== docId) {
       state.currentDoc = await api(`/api/documents/${docId}`);
-      state.curatedTagEditMode = false;
+      state.naraTagEditMode = false;
       state.folderTagEditMode = false;
       expandAncestorsForDoc(state.currentDoc);
     }
@@ -834,8 +831,10 @@
     const page = state.currentPageData;
     const imgLocation = (page && page.media_rel_path) ? page.media_rel_path : doc.source_rel_path;
 
-    const activeCurated = doc.tags.filter((t) => t.kind === "curated" && !t.removed);
-    const removedCurated = doc.tags.filter((t) => t.kind === "curated" && t.removed);
+    const naraRows = orderFolderTagsHierarchically(
+      doc.tags.filter((t) => t.kind === "nara" && !t.removed)
+    );
+    const assigned = new Set(naraRows.map(({ tag }) => tag.id));
     const activeFolderRaw = doc.tags.filter((t) => t.kind === "folder" && !t.removed);
     const activeFolderOrdered = orderFolderTagsHierarchically(activeFolderRaw);
     const removedFolder = doc.tags
@@ -862,7 +861,15 @@
       return opts.join("");
     };
 
-    const editingCurated = state.curatedTagEditMode;
+    const editingNara = state.naraTagEditMode;
+    // /api/tags omits empty branches. Keep this document's removed paths restorable.
+    const available = new Map(state.naraTags.map((t) => [t.id, t]));
+    for (const t of doc.tags) {
+      if (t.kind === "nara" && t.removed) available.set(t.id, t);
+    }
+    const choices = editingNara
+      ? orderFolderTagsHierarchically([...available.values()]).filter(({ tag }) => !assigned.has(tag.id))
+      : [];
     const editingFolder = state.folderTagEditMode;
 
     els.inspBody.innerHTML = `
@@ -875,68 +882,33 @@
 
       <div class="card">
         <div class="card-head">
-          <span>正式標籤</span>
-          <button id="toggleCuratedEditBtn" class="icon-dots-btn${editingCurated ? " active" : ""}" type="button" title="${editingCurated ? "結束編輯" : "編輯正式標籤"}">${editingCurated ? "完成" : "⋯"}</button>
+          <span>NARA分類</span>
+          <button id="toggleNaraEditBtn" class="icon-dots-btn${editingNara ? " active" : ""}" type="button"
+            aria-label="${editingNara ? "結束編輯" : "編輯NARA分類"}">${editingNara ? "完成" : "⋯"}</button>
         </div>
-        <div>
-          ${
-            activeCurated.length
-              ? activeCurated
-                  .map(
-                    (t) => `
-                <div class="tag-row">
-                  <div class="tag-row-left">
-                    <span>${esc(t.name)}</span>
-                  </div>
-                  ${
-                    editingCurated
-                      ? `<div class="tag-row-actions">
-                           <button class="small danger" data-rm-tag="${esc(t.name)}" data-rm-kind="curated" type="button">移除</button>
-                         </div>`
-                      : ""
-                  }
-                </div>`
-                  )
-                  .join("")
-              : '<div class="muted">尚未指定正式標籤</div>'
-          }
+        <div id="docNaraTags">
+          ${naraRows.map(({ tag: t, depth }) => {
+            const meta = getNaraLevelMeta(t.level || depth + 1);
+            return `
+              <div class="tag-row" style="margin-left:${depth * 10}px" title="${meta.title}：${esc(t.path || t.name)}">
+                <div class="tag-row-left">
+                  ${depth ? '<span class="folder-tag-branch">└</span>' : ""}
+                  <span class="lvl-badge ${meta.cls}">${meta.badge}</span>
+                  <span>${esc(t.name)}</span>
+                </div>
+                ${editingNara ? `<button class="small danger" data-rm-tag-id="${t.id}" data-rm-tag="${esc(t.name)}" data-rm-kind="nara" type="button">移除</button>` : ""}
+              </div>`;
+          }).join("") || '<div class="muted">未分類</div>'}
         </div>
-        ${
-          editingCurated
-            ? `<form id="addCuratedForm" class="inline-form">
-                 <input id="newCuratedInput" type="text" placeholder="新增正式標籤…" list="curatedTagsDatalist" required />
-                 <datalist id="curatedTagsDatalist">
-                   ${state.curatedTags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
-                 </datalist>
-                 <button class="primary" type="submit">新增</button>
-               </form>`
-            : ""
-        }
-        ${
-          editingCurated && removedCurated.length
-            ? `<div style="margin-top:8px;">
-                 <div class="muted" style="font-size:11px;margin-bottom:4px;">已移除的正式標籤（點選可復原）：</div>
-                 ${removedCurated
-                   .map(
-                     (t) =>
-                       `<button class="small" style="margin:2px;" data-restore-tag="${esc(t.name)}" data-restore-kind="curated" type="button">＋ ${esc(t.name)}</button>`
-                   )
-                   .join("")}
-               </div>`
-            : ""
-        }
-        ${
-          editingCurated
-            ? `<details class="collapse-box">
-                 <summary>全域改名／合併正式標籤</summary>
-                 <form id="renameTagForm" class="inline-form" style="flex-direction:column;margin-top:8px;">
-                   <input id="renameOldInput" type="text" placeholder="原正式標籤名稱…" list="curatedTagsDatalist" required />
-                   <input id="renameNewInput" type="text" placeholder="新名稱（已存在則合併）…" required />
-                   <button type="submit">套用改名／合併</button>
-                 </form>
-               </details>`
-            : ""
-        }
+        ${editingNara ? `<div class="muted">移除上層會一併移除此文件的下層分類。</div>` : ""}
+        ${choices.length ? `
+          <form id="addNaraForm" class="parent-select-row">
+            <select class="parent-select" aria-label="選擇NARA分類" required>
+              <option value="">選擇分類…</option>
+              ${choices.map(({ tag }) => `<option value="${tag.id}">${tag.removed ? "復原：" : ""}${esc(tag.path || tag.name)}</option>`).join("")}
+            </select>
+            <button class="small" type="submit">加入</button>
+          </form>` : ""}
       </div>
 
       <div class="card">
@@ -1032,8 +1004,8 @@
       </div>
     `;
 
-    document.getElementById("toggleCuratedEditBtn").onclick = () => {
-      state.curatedTagEditMode = !state.curatedTagEditMode;
+    document.getElementById("toggleNaraEditBtn").onclick = () => {
+      state.naraTagEditMode = !state.naraTagEditMode;
       renderInspector();
     };
 
@@ -1042,22 +1014,21 @@
       renderInspector();
     };
 
-    const addCuratedForm = document.getElementById("addCuratedForm");
-    if (addCuratedForm) {
-      addCuratedForm.onsubmit = async (e) => {
+    const addNaraForm = document.getElementById("addNaraForm");
+    if (addNaraForm) {
+      addNaraForm.onsubmit = async (e) => {
         e.preventDefault();
-        const inp = document.getElementById("newCuratedInput");
-        const name = inp.value.trim();
-        if (!name) return;
+        const tagId = Number(addNaraForm.querySelector("select").value);
+        if (!tagId) return;
         try {
           await api(`/api/documents/${doc.id}/tags`, {
             method: "POST",
-            body: JSON.stringify({ name, kind: "curated" }),
+            body: JSON.stringify({ tag_id: tagId, kind: "nara" }),
           });
           state.currentDoc = await api(`/api/documents/${doc.id}`);
           await refreshTagsAndDocs();
           renderInspector();
-          showToast(`已新增正式標籤「${name}」`);
+          showToast("已更新NARA分類");
         } catch (err) {
           showToast(`失敗：${err.message}`);
         }
@@ -1125,7 +1096,7 @@
           expandAncestorsForDoc(state.currentDoc);
           await refreshTagsAndDocs();
           renderInspector();
-          showToast(kind === "folder" ? `已移除資料夾標籤「${name}」並更新目錄樹` : `已移除正式標籤「${name}」`);
+          showToast(kind === "folder" ? `已移除資料夾標籤「${name}」並更新目錄樹` : `已移除NARA分類「${name}」`);
         } catch (err) {
           showToast(`失敗：${err.message}`);
         }
@@ -1176,27 +1147,6 @@
       };
     }
 
-    const renameTagForm = document.getElementById("renameTagForm");
-    if (renameTagForm) {
-      renameTagForm.onsubmit = async (e) => {
-        e.preventDefault();
-        const oldName = document.getElementById("renameOldInput").value.trim();
-        const newName = document.getElementById("renameNewInput").value.trim();
-        if (!oldName || !newName) return;
-        try {
-          await api("/api/tags/rename", {
-            method: "POST",
-            body: JSON.stringify({ old_name: oldName, new_name: newName, kind: "curated" }),
-          });
-          state.currentDoc = await api(`/api/documents/${doc.id}`);
-          await refreshTagsAndDocs();
-          renderInspector();
-          showToast(`已完成正式標籤改名／合併：${oldName} → ${newName}`);
-        } catch (err) {
-          showToast(`失敗：${err.message}`);
-        }
-      };
-    }
   }
 
   let searchTimer = null;
