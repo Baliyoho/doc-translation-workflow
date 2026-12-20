@@ -11,7 +11,7 @@
 
 - Repo：public `Baliyoho/doc-translation-workflow`；預設分支：`main`。
 - **工作分支**：無。
-- **工作中**：無（已交棒）
+- **工作中**：`DESKTOP-M8MRS05` ／ `Antigravity App` ／ `㊣　12.20.13｜NARA分類調整｜工作中｜交棒0次`，2026-12-20 13:11 (+08) 開工
 - 本機能力：
   - Mac（主力執行機）：M6 Mac mini 24GB RAM、macOS 27.2.1（arm64）、Python 3.15.2（含 Pillow）、Swift 6.4.2、`uv`、`.venv_paddle/`（Python 3.12 含 `paddlepaddle 3.3.1`、`paddleocr 3.8.0`、`mlx-vlm 0.8.5`、`google-genai 3.12.0`）、本機快取 `PP-DocLayoutV4` 與 `mlx-community/PaddleOCR-VL-1.8-bf16`、`gh` 已登入 `Baliyoho`；`.env` 已配置 Google AI Studio `GEMINI_API_KEY`（帳單是否折抵免費贈送額度待使用者於瀏覽器核對確認）。
   - Win（本棒交棒機）：Windows（`DESKTOP-M8MRS05`）、Python 3.13.15（含 Pillow），已自 Mac 同步真實 `source/`、`test_samples/`、`pilot_data/`；不含 `.env`、`.venv_paddle/` 與 macOS Vision／Swift。
