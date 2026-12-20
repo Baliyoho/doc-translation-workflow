@@ -1,6 +1,6 @@
 # ARCHITECTURE — 文檔翻譯工作流 由什麼組成
 
-> 最後更新：2026-12-19（補齊 R3 薄後端、動態疊層輕量殼、Agent 查詢 CLI、docs_md 匯出與測試）
+> 最後更新：2026-12-20（新增 `docs/nara歸檔規範.md` 查找索引）
 
 本檔是找東西的起點：這個專案由什麼組成、東西放哪、要找什麼看哪份、哪一份是權威版。規則在 [AGENTS.md](AGENTS.md)，現在做到哪在 [HANDOFF.md](HANDOFF.md)，兩者都不在這裡重述。
 
@@ -19,6 +19,7 @@
 | 什麼時候、誰、決定了什麼 | [docs/history.md](docs/history.md) |
 | 某個名詞在這裡是什麼意思 | [docs/glossary.md](docs/glossary.md) |
 | 標準化文檔翻譯工作流的現行架構與資料規格 | [docs/workflow-design.md](docs/workflow-design.md)（權威版） |
+| 美國國家檔案（NARA）命名、歸檔層級與編號原則 | [docs/nara歸檔規範.md](docs/nara歸檔規範.md) |
 | 新內容該寫進哪份、每份文件怎麼寫 | [docs/doc-guide.md](docs/doc-guide.md) |
 | 接棒、交棒與同步的逐步程序 | [.bootstrap/handoff/SKILL.md](.bootstrap/handoff/SKILL.md) |
 | 整理專案結構與文件的自檢報告（不查交接） | 目前無進行中的檢查。使用者說「自檢」或「覆核」時照 [.bootstrap/self-check/SKILL.md](.bootstrap/self-check/SKILL.md) 執行，報告放 `docs/check/` |
