@@ -18,7 +18,7 @@ import sqlite3
 from html.parser import HTMLParser
 from typing import Any
 
-from db import compute_folder_tag_tree, connect
+from db import compute_folder_tag_tree, compute_nara_tag_tree, connect
 
 _SLUG_BAD_RE = re.compile(r"[^\w\u4e00-\u9fff\u3400-\u4dbf-]+", re.UNICODE)
 _MULTI_DASH_RE = re.compile(r"-{2,}")
@@ -160,6 +160,7 @@ def _render_doc_markdown(
     doc: dict[str, Any],
     curated_tags: list[str],
     folder_tags: list[str],
+    nara_tags: list[str],
     pages: list[dict[str, Any]],
     blocks_by_page: dict[int, list[dict[str, Any]]],
     lang: str,
@@ -187,6 +188,12 @@ def _render_doc_markdown(
             lines.append(f"  - {_yaml_escape(t)}")
     else:
         lines.append("folder_tags: []")
+    if nara_tags:
+        lines.append("nara_tags:")
+        for t in nara_tags:
+            lines.append(f"  - {_yaml_escape(t)}")
+    else:
+        lines.append("nara_tags: []")
     lines.append("---")
     lines.append("")
     lines.append(f"# {code} {doc['title']}")
@@ -230,8 +237,10 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
     ]
 
     folder_tree = compute_folder_tag_tree(conn)
+    nara_tree = compute_nara_tag_tree(conn)
     curated_map: dict[int, list[str]] = {d["id"]: [] for d in docs}
     folder_map: dict[int, list[str]] = {d["id"]: [] for d in docs}
+    nara_map: dict[int, list[str]] = {d["id"]: [] for d in docs}
     for r in conn.execute(
         """
         SELECT dt.document_id, t.id AS tag_id, t.name, t.kind, dt.level
@@ -244,9 +253,12 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
         if r["document_id"] in curated_map:
             if r["kind"] == "curated":
                 curated_map[r["document_id"]].append(r["name"])
-            else:
+            elif r["kind"] == "folder":
                 info = folder_tree.get(int(r["tag_id"]))
                 folder_map[r["document_id"]].append(info["path"] if info else r["name"])
+            elif r["kind"] == "nara":
+                info = nara_tree.get(int(r["tag_id"]))
+                nara_map[r["document_id"]].append(info["path"] if info else r["name"])
 
     target_set = set(doc_ids) if doc_ids is not None else {d["id"] for d in docs}
     written_docs = 0
@@ -267,6 +279,7 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
         valid_filenames.add(fname)
         c_tags = curated_map.get(did, [])
         f_tags = folder_map.get(did, [])
+        n_tags = nara_map.get(did, [])
         c_str = ", ".join(t.replace("|", "\\|") for t in c_tags) if c_tags else "—"
         f_str = ", ".join(t.replace("|", "\\|") for t in f_tags) if f_tags else "—"
         title_esc = doc["title"].replace("|", "\\|")
@@ -299,8 +312,8 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
             ).fetchall():
                 blocks_by_page.setdefault(b["page_id"], []).append(dict(b))
 
-        (en_dir / fname).write_text(_render_doc_markdown(doc, c_tags, f_tags, pages, blocks_by_page, "en"), encoding="utf-8")
-        (zh_dir / fname).write_text(_render_doc_markdown(doc, c_tags, f_tags, pages, blocks_by_page, "zh"), encoding="utf-8")
+        (en_dir / fname).write_text(_render_doc_markdown(doc, c_tags, f_tags, n_tags, pages, blocks_by_page, "en"), encoding="utf-8")
+        (zh_dir / fname).write_text(_render_doc_markdown(doc, c_tags, f_tags, n_tags, pages, blocks_by_page, "zh"), encoding="utf-8")
         written_docs += 1
 
     # 全量重建時清理已失效的舊檔名

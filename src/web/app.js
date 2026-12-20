@@ -6,8 +6,10 @@
     tags: [],
     curatedTags: [],
     folderTags: [],
+    naraTags: [],
     documents: [],
-    activeTag: null, // { id: number, name: string, kind: "curated" | "folder" } | null
+    activeTag: null, // { id: number, name: string, kind: "nara" } | "__unclassified__" | null
+    collapsedNaraIds: new Set(), // NARA 分類樹收合中的節點 ID
     navMode: "tags", // "tags" | "tree"
     expandedTreePaths: new Set(), // 目錄樹展開中的資料夾路徑
     treeInitialized: false,
@@ -28,6 +30,9 @@
   };
 
   const els = {
+    sidebar: document.getElementById("sidebar"),
+    sidebarResizer: document.getElementById("sidebarResizer"),
+    tagCloudResizer: document.getElementById("tagCloudResizer"),
     statsPill: document.getElementById("statsPill"),
     searchInput: document.getElementById("searchInput"),
     searchMeta: document.getElementById("searchMeta"),
@@ -215,7 +220,8 @@
     state.stats = stats;
     state.tags = tagsRes.tags || [];
     state.curatedTags = tagsRes.curated || state.tags.filter((t) => t.kind === "curated");
-    state.folderTags = tagsRes.folder || state.tags.filter((t) => t.kind !== "curated");
+    state.folderTags = tagsRes.folder || state.tags.filter((t) => t.kind === "folder");
+    state.naraTags = tagsRes.nara || state.tags.filter((t) => t.kind === "nara");
     state.documents = docsRes.documents || [];
     renderStats();
     renderTagCloud();
@@ -236,10 +242,12 @@
     state.stats = stats;
     state.tags = tagsRes.tags || [];
     state.curatedTags = tagsRes.curated || state.tags.filter((t) => t.kind === "curated");
-    state.folderTags = tagsRes.folder || state.tags.filter((t) => t.kind !== "curated");
+    state.folderTags = tagsRes.folder || state.tags.filter((t) => t.kind === "folder");
+    state.naraTags = tagsRes.nara || state.tags.filter((t) => t.kind === "nara");
     state.documents = docsRes.documents || [];
     if (
       state.activeTag &&
+      state.activeTag !== "__unclassified__" &&
       !state.tags.some((t) => t.id === state.activeTag.id)
     ) {
       state.activeTag = null;
@@ -281,16 +289,30 @@
     return out;
   }
 
+  function getNaraLevelMeta(level) {
+    if (level === 1) return { badge: "RG", cls: "nara-lvl-1", title: "全宗 (Record Group)" };
+    if (level === 2) return { badge: "系列", cls: "nara-lvl-2", title: "系列 (Series)" };
+    if (level === 3) return { badge: "箱號", cls: "nara-lvl-3", title: "箱號 (Box)" };
+    return { badge: "案卷", cls: "nara-lvl-4", title: "案卷 (File Unit)" };
+  }
+
   function renderTagCloud() {
     els.tagCloud.innerHTML = "";
     if (state.navMode !== "tags") {
       els.tagCloud.style.display = "none";
+      if (els.tagCloudResizer) els.tagCloudResizer.style.display = "none";
       return;
     }
     els.tagCloud.style.display = "flex";
+    if (els.tagCloudResizer) els.tagCloudResizer.style.display = "block";
+
+    const unclassifiedCount = state.documents.filter(
+      (d) => !(d.tags || []).some((t) => t.kind === "nara")
+    ).length;
 
     const topRow = document.createElement("div");
     topRow.className = "tag-chip-row";
+
     const all = document.createElement("span");
     all.className = "tag-chip" + (!state.activeTag ? " active" : "");
     all.textContent = `全部 (${state.documents.length})`;
@@ -301,65 +323,94 @@
       if (state.searchQuery.trim()) runSearch();
     };
     topRow.appendChild(all);
+
+    if (unclassifiedCount > 0) {
+      const unc = document.createElement("span");
+      unc.className = "tag-chip" + (state.activeTag === "__unclassified__" ? " active" : "");
+      unc.textContent = `未分類 (${unclassifiedCount})`;
+      unc.title = "尚未推斷出 NARA 歸檔座標的文件";
+      unc.onclick = () => {
+        state.activeTag = state.activeTag === "__unclassified__" ? null : "__unclassified__";
+        renderTagCloud();
+        renderSidebarList();
+        if (state.searchQuery.trim()) runSearch();
+      };
+      topRow.appendChild(unc);
+    }
     els.tagCloud.appendChild(topRow);
 
-    // 正式標籤（平列膠囊）
-    const curGrp = document.createElement("div");
-    curGrp.innerHTML = '<div class="tag-group-title">正式標籤</div>';
-    const curRow = document.createElement("div");
-    curRow.className = "tag-chip-row";
-    if (!state.curatedTags.length) {
-      curRow.innerHTML = '<span class="muted" style="font-size:11px;">尚未建立</span>';
-    } else {
-      for (const t of state.curatedTags) {
-        const isAct = state.activeTag && state.activeTag.id === t.id;
-        const el = document.createElement("span");
-        el.className = "tag-chip kind-curated" + (isAct ? " active" : "");
-        el.textContent = `${t.name} (${t.doc_count})`;
-        el.title = `${t.name}（${t.doc_count} 份文件）`;
-        el.onclick = () => {
-          state.activeTag = isAct ? null : { id: t.id, name: t.name, kind: "curated" };
-          renderTagCloud();
-          renderSidebarList();
-          if (state.searchQuery.trim()) runSearch();
-        };
-        curRow.appendChild(el);
-      }
+    if (!state.naraTags.length) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.style.fontSize = "11px";
+      empty.style.padding = "2px 2px 4px";
+      empty.textContent = "尚未建立 NARA 分類";
+      els.tagCloud.appendChild(empty);
+      return;
     }
-    curGrp.appendChild(curRow);
-    els.tagCloud.appendChild(curGrp);
 
-    // 資料夾標籤（依父子樹縮排顯示，一眼看清每個 L2 屬於哪個 L1）
-    const fldGrp = document.createElement("div");
-    fldGrp.innerHTML = '<div class="tag-group-title">資料夾標籤</div>';
-    const fldList = document.createElement("div");
-    fldList.className = "folder-tag-list";
-    if (!state.folderTags.length) {
-      fldList.innerHTML = '<span class="muted" style="font-size:11px;">無資料夾標籤</span>';
-    } else {
-      for (const { tag: t, depth } of orderFolderTagsHierarchically(state.folderTags)) {
-        const isAct = state.activeTag && state.activeTag.id === t.id;
-        const row = document.createElement("div");
-        row.className = "folder-tag-item" + (isAct ? " active" : "");
-        row.style.paddingLeft = `${6 + depth * 12}px`;
-        row.title = `${t.path || t.name}（${t.doc_count} 份文件）`;
-        row.innerHTML = `
-          ${depth > 0 ? '<span class="folder-tag-branch">└</span>' : ""}
-          <span class="lvl-badge">L${t.level || 1}</span>
-          <span class="folder-tag-name">${esc(t.name)}</span>
-          <span class="folder-tag-cnt">${t.doc_count}</span>
-        `;
-        row.onclick = () => {
-          state.activeTag = isAct ? null : { id: t.id, name: t.name, kind: "folder" };
-          renderTagCloud();
-          renderSidebarList();
-          if (state.searchQuery.trim()) runSearch();
-        };
-        fldList.appendChild(row);
-      }
+    const parentHasChildren = new Set();
+    for (const t of state.naraTags) {
+      if (t.parent_id) parentHasChildren.add(t.parent_id);
     }
-    fldGrp.appendChild(fldList);
-    els.tagCloud.appendChild(fldGrp);
+
+    const list = document.createElement("div");
+    list.className = "folder-tag-list nara-tree-list";
+
+    for (const { tag: t, depth } of orderFolderTagsHierarchically(state.naraTags)) {
+      const hiddenByAncestor = (t.ancestor_ids || []).some((aid) => state.collapsedNaraIds.has(aid));
+      if (hiddenByAncestor) continue;
+
+      const hasCh = parentHasChildren.has(t.id);
+      const isCollapsed = state.collapsedNaraIds.has(t.id);
+      const isAct = state.activeTag && state.activeTag !== "__unclassified__" && state.activeTag.id === t.id;
+      const lvlMeta = getNaraLevelMeta(t.level || depth + 1);
+
+      const row = document.createElement("div");
+      row.className = "folder-tag-item nara-tag-item" + (isAct ? " active" : "");
+      row.style.paddingLeft = `${4 + depth * 12}px`;
+      row.title = `${lvlMeta.title}：${t.path || t.name}（${t.doc_count} 份文件）`;
+
+      const toggle = document.createElement("span");
+      toggle.className = "nara-caret" + (hasCh ? (isCollapsed ? "" : " open") : " leaf");
+      toggle.innerHTML = hasCh ? ICON_CHEVRON : '<span class="folder-tag-branch">└</span>';
+      if (hasCh) {
+        toggle.title = isCollapsed ? "展開子層" : "收合子層";
+        toggle.onclick = (e) => {
+          e.stopPropagation();
+          if (state.collapsedNaraIds.has(t.id)) state.collapsedNaraIds.delete(t.id);
+          else state.collapsedNaraIds.add(t.id);
+          renderTagCloud();
+        };
+      }
+
+      const badge = document.createElement("span");
+      badge.className = `lvl-badge ${lvlMeta.cls}`;
+      badge.textContent = lvlMeta.badge;
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "folder-tag-name";
+      nameEl.textContent = t.name;
+
+      const cntEl = document.createElement("span");
+      cntEl.className = "folder-tag-cnt";
+      cntEl.textContent = String(t.doc_count);
+
+      row.appendChild(toggle);
+      row.appendChild(badge);
+      row.appendChild(nameEl);
+      row.appendChild(cntEl);
+
+      row.onclick = () => {
+        state.activeTag = isAct ? null : { id: t.id, name: t.name, kind: "nara" };
+        renderTagCloud();
+        renderSidebarList();
+        if (state.searchQuery.trim()) runSearch();
+      };
+      list.appendChild(row);
+    }
+
+    els.tagCloud.appendChild(list);
   }
 
   function renderSidebarList() {
@@ -390,6 +441,9 @@
 
     const filtered = state.documents.filter((d) => {
       if (!state.activeTag) return true;
+      if (state.activeTag === "__unclassified__") {
+        return !(d.tags || []).some((t) => t.kind === "nara");
+      }
       return d.tags.some((t) => t.id === state.activeTag.id);
     });
 
@@ -1155,7 +1209,7 @@
       return;
     }
     const params = new URLSearchParams({ q, lang: state.searchLang, limit: "80" });
-    if (state.activeTag) {
+    if (state.activeTag && state.activeTag !== "__unclassified__") {
       params.set("tag_id", String(state.activeTag.id));
     }
     try {
@@ -1288,6 +1342,119 @@
       renderStage();
     }
   });
+
+  function initSidebarResizers() {
+    const LS_WIDTH = "dtw_sidebar_width";
+    const LS_HEIGHT = "dtw_tagcloud_height";
+    const DEFAULT_WIDTH = 300;
+    const DEFAULT_HEIGHT = 240;
+
+    const clampWidth = (w) => {
+      const maxW = Math.max(320, Math.floor(window.innerWidth * 0.65));
+      return Math.max(220, Math.min(maxW, Math.round(w)));
+    };
+    const clampHeight = (h) => {
+      const sbH = els.sidebar ? els.sidebar.clientHeight : window.innerHeight;
+      const headH = els.sidebar?.querySelector(".sidebar-head")?.offsetHeight || 130;
+      const maxH = Math.max(140, sbH - headH - 96);
+      return Math.max(72, Math.min(maxH, Math.round(h)));
+    };
+
+    const applyWidth = (w) => {
+      if (!els.sidebar) return;
+      els.sidebar.style.width = `${clampWidth(w)}px`;
+    };
+    const applyHeight = (h) => {
+      if (!els.tagCloud) return;
+      els.tagCloud.style.height = `${clampHeight(h)}px`;
+    };
+
+    try {
+      const savedW = Number(localStorage.getItem(LS_WIDTH));
+      if (Number.isFinite(savedW) && savedW >= 220) applyWidth(savedW);
+      const savedH = Number(localStorage.getItem(LS_HEIGHT));
+      if (Number.isFinite(savedH) && savedH >= 72) applyHeight(savedH);
+    } catch {
+      // 略過無權限環境的 localStorage 錯誤
+    }
+
+    if (els.sidebarResizer && els.sidebar) {
+      els.sidebarResizer.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const startX = e.clientX;
+        const startW = els.sidebar.getBoundingClientRect().width;
+        els.sidebarResizer.classList.add("dragging");
+        document.body.classList.add("resizing-x");
+
+        const onMove = (ev) => {
+          applyWidth(startW + (ev.clientX - startX));
+        };
+        const onUp = () => {
+          els.sidebarResizer.classList.remove("dragging");
+          document.body.classList.remove("resizing-x");
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          try {
+            localStorage.setItem(LS_WIDTH, String(Math.round(els.sidebar.getBoundingClientRect().width)));
+          } catch {}
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      });
+
+      els.sidebarResizer.addEventListener("dblclick", () => {
+        applyWidth(DEFAULT_WIDTH);
+        try {
+          localStorage.removeItem(LS_WIDTH);
+        } catch {}
+      });
+    }
+
+    if (els.tagCloudResizer && els.tagCloud) {
+      els.tagCloudResizer.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const startY = e.clientY;
+        const startH = els.tagCloud.getBoundingClientRect().height;
+        els.tagCloudResizer.classList.add("dragging");
+        document.body.classList.add("resizing-y");
+
+        const onMove = (ev) => {
+          applyHeight(startH + (ev.clientY - startY));
+        };
+        const onUp = () => {
+          els.tagCloudResizer.classList.remove("dragging");
+          document.body.classList.remove("resizing-y");
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          try {
+            localStorage.setItem(LS_HEIGHT, String(Math.round(els.tagCloud.getBoundingClientRect().height)));
+          } catch {}
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      });
+
+      els.tagCloudResizer.addEventListener("dblclick", () => {
+        applyHeight(DEFAULT_HEIGHT);
+        try {
+          localStorage.removeItem(LS_HEIGHT);
+        } catch {}
+      });
+    }
+
+    window.addEventListener("resize", () => {
+      if (els.sidebar && els.sidebar.style.width) {
+        applyWidth(parseFloat(els.sidebar.style.width));
+      }
+      if (els.tagCloud && els.tagCloud.style.height) {
+        applyHeight(parseFloat(els.tagCloud.style.height));
+      }
+    });
+  }
+
+  initSidebarResizers();
 
   loadInitial().catch((err) => {
     els.stage.innerHTML = `<div class="muted" style="padding:24px;">載入失敗：${esc(err.message)}</div>`;

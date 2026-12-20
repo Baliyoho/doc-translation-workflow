@@ -1,7 +1,7 @@
 # HANDOFF — 工作交接狀態
 
-- **交接時間**：2026-12-20 13:04（+08）
-- **交棒者**：`DESKTOP-M8MRS05` ／ `Antigravity App`（自 Mac 區網同步真實 `source/`、`test_samples/`、`pilot_data/` 至 Win 並重啟本機閱讀器）
+- **交接時間**：2026-12-20 13:30（+08）
+- **交棒者**：`DESKTOP-M8MRS05` ／ `Antigravity App`（建立 NARA 分類三層標籤樹與左欄寬度／高度可調整介面）
 
 ## 任務目標
 
@@ -11,7 +11,7 @@
 
 - Repo：public `Baliyoho/doc-translation-workflow`；預設分支：`main`。
 - **工作分支**：無。
-- **工作中**：`DESKTOP-M8MRS05` ／ `Antigravity App` ／ `㊣　12.20.13｜NARA分類調整｜工作中｜交棒0次`，2026-12-20 13:11 (+08) 開工
+- **工作中**：無（已交棒）
 - 本機能力：
   - Mac（主力執行機）：M6 Mac mini 24GB RAM、macOS 27.2.1（arm64）、Python 3.15.2（含 Pillow）、Swift 6.4.2、`uv`、`.venv_paddle/`（Python 3.12 含 `paddlepaddle 3.3.1`、`paddleocr 3.8.0`、`mlx-vlm 0.8.5`、`google-genai 3.12.0`）、本機快取 `PP-DocLayoutV4` 與 `mlx-community/PaddleOCR-VL-1.8-bf16`、`gh` 已登入 `Baliyoho`；`.env` 已配置 Google AI Studio `GEMINI_API_KEY`（帳單是否折抵免費贈送額度待使用者於瀏覽器核對確認）。
   - Win（本棒交棒機）：Windows（`DESKTOP-M8MRS05`）、Python 3.13.15（含 Pillow），已自 Mac 同步真實 `source/`、`test_samples/`、`pilot_data/`；不含 `.env`、`.venv_paddle/` 與 macOS Vision／Swift。
@@ -19,7 +19,7 @@
 ## 目前進度
 
 - 第 1 期（R1、R1a、R1b、R1c）通過：方案 B 三階段模型選型、雙軌標籤（正式標籤 `curated` ＋父子樹資料夾標籤 `folder`）與 `docs_md/` 衍生層規格均已落地於 `docs/workflow-design.md` 與 `docs/history.md`。
-- **R3 通過**：薄後端（`src/server.py`、`src/storage.py`）、瀏覽器動態疊層輕量殼（`src/web/`：單頁點擊切換／左右並排對照、中文層疊／原圖固定寬度雙態切換、頂部右側檔案資訊圖示開關、底部置中翻頁列、像素框自適應字級與 `A−/A+`、FTS5 中英文檢索、Finder 風格目錄樹由資料夾標籤 `parent_id` 父子樹直接驅動、右欄檔案位置＋雙類唯讀／`⋯` 切換編輯標籤卡）、`docs_md/` 匯出（`src/export_md.py`）、底稿零費用載入（`src/import_raw_runs.py`）、Agent 查詢 CLI（`src/archive_cli.py`）與端對端單元測試（`tests/test_r3_viewer_cli.py`）均已實作並驗證通過；隨時可用 `python3 -X utf8 src/server.py --data-root pilot_data` 啟動本機閱讀器（預設 `http://127.0.0.1:8765/`）。
+- **R3 通過（含 NARA 分類樹與可調左欄）**：薄後端（`src/server.py`、`src/storage.py`）、NARA 層級分類器（`src/nara_classify.py`：`tags.kind='nara'` 之 `RG → Series → Box` 父子樹與 `metadata_json["nara"]`，推斷不出者留空）、瀏覽器動態疊層輕量殼（`src/web/`：左欄「NARA分類」可收合三層樹＋「目錄樹」保留原資料夾父子樹＋左欄寬度與分類區高度雙向拖曳調整並記住設定、單頁點擊切換／左右並排對照、中文層疊／原圖固定寬度切換、像素框自適應字級與 `A−/A+`、FTS5 中英文檢索、右欄檔案位置＋雙類標籤卡）、`docs_md/` 匯出（`src/export_md.py`）、底稿零費用載入（`src/import_raw_runs.py`）、Agent 查詢 CLI（`src/archive_cli.py`）與端對端單元測試（`tests/test_r3_viewer_cli.py`、`tests/test_nara_classify.py`）均已實作並驗證通過；隨時可用 `python3 -X utf8 src/server.py --data-root pilot_data` 啟動本機閱讀器（預設 `http://127.0.0.1:8765/`）。
 - **NARA 歸檔參考文件完成**：`docs/nara歸檔規範.md`（著錄層級、NAID／RG／HMS Entry／Box／原機關檔號／微捲編號、GIL No. 17 引用格式、36 CFR Part 1236 數位化命名規範與 `metadata_json` 建議）已落地並同步至 `ARCHITECTURE.md` 與 `docs/doc-guide.md`。
 
 ## 未完成／下一步
@@ -32,17 +32,18 @@
 - 本 repo 為 **public**，`source/`、`test_samples/`、`pilot_data/`、`.venv*/` 與 `.env` 均已列入 `.gitignore`，絕不可提交；`source/` 嚴格唯讀不動。
 - `.env` 的 `GEMINI_API_KEY`（`AQ.A...` 格式，走 AI Studio Batch Paid Tier）是否真的從免費贈送額度扣抵**尚未驗證**（使用者表示回家再查 Cloud Billing）；在未獲確認與明確授權前，**禁止執行任何會呼叫 Gemini API 的腳本**。
 - `gemini-3.8-flash` 半價促銷至 **2026-12-31**（Batch 推估全量合計約 USD 38.55；2027-01-01 起約 USD 77）；密集四欄頁（如 `p73`）R2 入庫前須加 XY-cut 欄位閱讀順序校正；本機 `PaddleOCR-VL-1.8` 留作離線備援。
-- 條件式例行檢查（B5）：無部署／發版流程，不適用；本次僅同步 repo 外資料並更新 `HANDOFF.md`、未更動程式碼，單元測試 `python -X utf8 -m unittest discover -s tests -v`（6/6）於接棒時已執行通過。
+- 換回 Mac 操作 `pilot_data/` 前，請先備份並執行 `python3 -X utf8 src/nara_classify.py --data-root pilot_data`（Mac 本機 DB 尚未補寫 `kind='nara'` 分類標籤）。
+- 條件式例行檢查（B5）：無部署／發版流程，不適用；本次改動 DB schema 前已依專用規則 2 備份 `pilot_data/db/archive.sqlite.bak-pre-nara-tags`（`PRAGMA integrity_check` 通過），單元測試 `python -X utf8 -m unittest discover -s tests -v`（8/8）與瀏覽器實測均已通過。
 
 ## repo 外成果
 
 - Mac 本機磁碟（已於 `.gitignore` 排除，未進 Git）：`source/`（原始 NARA 檔案，唯讀未動）、`test_samples/`（分層樣本＋`manifest.json`）、`.venv_paddle/`、`.env`、`pilot_data/`（含已升級父子樹雙軌標籤並載入方案 B 雙語資料之 `db/archive.sqlite` 及升級前備份 `archive.sqlite.bak-pre-r3`／`bak-pre-tag-kinds`／`bak-pre-folder-levels`／`bak-pre-tag-parent`、`cache/*.webp`、`raw_runs/`、`docs_md/` 含 `INDEX.md`、`glossary.md`、`en/`、`zh/`，以及先前預覽頁）。
-- Win 本機磁碟（已於 `.gitignore` 排除，未進 Git）：2026-12-20 已透過 2.5GbE SMB 直連自 Mac 完整同步真實 `source/`、`test_samples/`、`pilot_data/`（排除 `.DS_Store`／`.git`／`.venv*`／`__pycache__`／`.env`；`archive.sqlite` 大小與 `PRAGMA integrity_check` 驗證通過）；原示範 `pilot_data/` 已備份至對話 scratch 並移除；本機閱讀器伺服器 `http://127.0.0.1:8765/` 目前正以真實 `pilot_data/` 執行中，API 與頁面 WebP 載入已驗證通過。
+- Win 本機磁碟（已於 `.gitignore` 排除，未進 Git）：含自 Mac 同步之真實 `source/`、`test_samples/`、`pilot_data/`；`pilot_data/db/archive.sqlite` 已先備份至 `archive.sqlite.bak-pre-nara-tags` 後升級支援 `kind='nara'` 並寫入三層 NARA 分類與同步 `docs_md/`；本機閱讀器伺服器 `http://127.0.0.1:8765/` 執行中，三層 NARA 分類篩選、目錄樹與雙向拖曳調整已於瀏覽器驗證通過。
 
 ## 專案驗證與期望快照
 
 - **驗證指令**：`python3 -X utf8 tools/verify_state.py`（有 `python` 可用 `python`）
-- 交棒提交的驗證（`handoff` 自動填，不手寫）：Windows 2026-12-20 13:04（+08）：tools/verify_state.py exit=1（未驗證——1 項沒驗到（verify_state），沒驗到不等於通過）；tools/check_system.py --staged 通過
+- 交棒提交的驗證（`handoff` 自動填，不手寫）：Windows 2026-12-20 13:30（+08）：tools/verify_state.py exit=1（未驗證——1 項沒驗到（verify_state），沒驗到不等於通過）；tools/check_system.py --staged 通過
 - 期望快照：`tools/verify_state.py` 尚未配置檢查項，輸出 `NOT_CONFIGURED`（exit 1，待 R4 補齊）；`python3 -X utf8 tools/check_system.py` 應為 `判定：通過`（exit 0）；`python3 -X utf8 -m unittest discover -s tests -v` 應為 `OK`（exit 0）。
 
 ## 懸置事項（AI 勿自行處理）

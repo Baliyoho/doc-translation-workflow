@@ -28,6 +28,7 @@ if str(_SRC_DIR) not in sys.path:
 from db import (
     add_manual_tag,
     compute_folder_tag_tree,
+    compute_nara_tag_tree,
     connect,
     merge_tags,
     rebuild_page_fts,
@@ -200,6 +201,7 @@ def make_handler(ctx: AppContext):
                 if path == "/api/tags":
                     conn = ctx.db()
                     folder_tree = compute_folder_tag_tree(conn)
+                    nara_tree = compute_nara_tag_tree(conn)
                     rows = [
                         dict(r)
                         for r in conn.execute(
@@ -215,8 +217,9 @@ def make_handler(ctx: AppContext):
                     ]
                     conn.close()
                     for r in rows:
-                        if r["kind"] == "folder" and r["id"] in folder_tree:
-                            info = folder_tree[r["id"]]
+                        tree_src = folder_tree if r["kind"] == "folder" else (nara_tree if r["kind"] == "nara" else None)
+                        if tree_src is not None and r["id"] in tree_src:
+                            info = tree_src[r["id"]]
                             r["level"] = info["level"]
                             r["parent_name"] = info["parent_name"]
                             r["ancestor_ids"] = info["ancestor_ids"]
@@ -236,7 +239,11 @@ def make_handler(ctx: AppContext):
                         [r for r in rows if r["kind"] == "folder"],
                         key=lambda x: (x["path"], x["id"]),
                     )
-                    self._send_json({"tags": curated + folder, "curated": curated, "folder": folder})
+                    nara = sorted(
+                        [r for r in rows if r["kind"] == "nara"],
+                        key=lambda x: (x["path"], x["id"]),
+                    )
+                    self._send_json({"tags": curated + folder + nara, "curated": curated, "folder": folder, "nara": nara})
                     return
 
                 if path == "/api/documents":
@@ -248,6 +255,7 @@ def make_handler(ctx: AppContext):
                     collection = (qs.get("collection", [""])[0] or "").strip()
                     conn = ctx.db()
                     folder_tree = compute_folder_tag_tree(conn)
+                    nara_tree = compute_nara_tag_tree(conn)
                     where: list[str] = []
                     params: list[Any] = []
                     if tag_id is not None:
@@ -261,7 +269,7 @@ def make_handler(ctx: AppContext):
                         )
                         params.append(tag_id)
                     elif tag:
-                        if tag_kind in ("curated", "folder"):
+                        if tag_kind in ("curated", "folder", "nara"):
                             where.append(
                                 """
                                 EXISTS (
@@ -309,12 +317,13 @@ def make_handler(ctx: AppContext):
                     ).fetchall():
                         if r["document_id"] in tag_map:
                             tid = int(r["tag_id"])
-                            if r["kind"] == "folder" and tid in folder_tree:
-                                info = folder_tree[tid]
+                            tree_src = folder_tree if r["kind"] == "folder" else (nara_tree if r["kind"] == "nara" else None)
+                            if tree_src is not None and tid in tree_src:
+                                info = tree_src[tid]
                                 entry = {
                                     "id": tid,
                                     "name": r["name"],
-                                    "kind": "folder",
+                                    "kind": r["kind"],
                                     "parent_id": info["parent_id"],
                                     "parent_name": info["parent_name"],
                                     "level": info["level"],
@@ -345,6 +354,7 @@ def make_handler(ctx: AppContext):
                         d["tags"] = d_tags
                         d["curated_tags"] = [t["name"] for t in d_tags if t["kind"] == "curated"]
                         d["folder_tags"] = [t["name"] for t in d_tags if t["kind"] == "folder"]
+                        d["nara_tags"] = [t["name"] for t in d_tags if t["kind"] == "nara"]
                         d["zh_md"] = f"docs_md/zh/{fname}"
                         d["en_md"] = f"docs_md/en/{fname}"
                     self._send_json({"documents": docs})
@@ -355,6 +365,7 @@ def make_handler(ctx: AppContext):
                     did = int(m_doc.group(1))
                     conn = ctx.db()
                     folder_tree = compute_folder_tag_tree(conn)
+                    nara_tree = compute_nara_tag_tree(conn)
                     row = conn.execute(
                         "SELECT id, title, collection, source_rel_path, group_key, page_count, metadata_json FROM documents WHERE id = ?",
                         (did,),
@@ -380,8 +391,9 @@ def make_handler(ctx: AppContext):
                         (did,),
                     ).fetchall():
                         item = dict(r)
-                        if item["kind"] == "folder" and item["id"] in folder_tree:
-                            info = folder_tree[item["id"]]
+                        tree_src = folder_tree if item["kind"] == "folder" else (nara_tree if item["kind"] == "nara" else None)
+                        if tree_src is not None and item["id"] in tree_src:
+                            info = tree_src[item["id"]]
                             item["level"] = info["level"]
                             item["parent_id"] = info["parent_id"]
                             item["parent_name"] = info["parent_name"]
