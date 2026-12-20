@@ -19,6 +19,7 @@
 ## 目前進度
 
 - 第 1 期（R1、R1a、R1b、R1c）通過：方案 B 三階段模型選型、雙軌標籤（正式標籤 `curated` ＋父子樹資料夾標籤 `folder`）與 `docs_md/` 衍生層規格均已落地於 `docs/workflow-design.md` 與 `docs/history.md`。
+- **R1d 通過**：見 `docs/workflow-design.md` 第六節。Windows 真實庫僅以暫存副本升級並重匯兩次，原庫未升級。Mac／Win 舊庫請只升級一份主副本後同步，避免各自產生不同 UUID。首次開啟自動備份於 `db/backups/`。後續打包與合併等見路線圖。
 - **R3 通過（含 NARA 分類樹與可調左欄）**：薄後端（`src/server.py`、`src/storage.py`）、NARA 層級分類器（`src/nara_classify.py`：`tags.kind='nara'` 之 `RG → Series → Box` 父子樹與 `metadata_json["nara"]`，推斷不出者留空）、瀏覽器動態疊層輕量殼（`src/web/`：左欄「NARA分類」可收合三層樹＋「目錄樹」保留原資料夾父子樹＋左欄寬度與分類區高度雙向拖曳調整並記住設定、單頁點擊切換／左右並排對照、中文層疊／原圖固定寬度切換、像素框自適應字級與 `A−/A+`、FTS5 中英文檢索、右欄檔案位置＋雙類標籤卡）、`docs_md/` 匯出（`src/export_md.py`）、底稿零費用載入（`src/import_raw_runs.py`）、Agent 查詢 CLI（`src/archive_cli.py`）與端對端單元測試（`tests/test_r3_viewer_cli.py`、`tests/test_nara_classify.py`）均已實作並驗證通過；隨時可用 `python3 -X utf8 src/server.py --data-root pilot_data` 啟動本機閱讀器（預設 `http://127.0.0.1:8765/`）。
 - **NARA 歸檔參考文件完成**：`docs/nara歸檔規範.md`（著錄層級、NAID／RG／HMS Entry／Box／原機關檔號／微捲編號、GIL No. 17 引用格式、36 CFR Part 1236 數位化命名規範與 `metadata_json` 建議）已落地並同步至 `ARCHITECTURE.md` 與 `docs/doc-guide.md`。
 - Mac 離線快測完成。使用者檢視對照後決定階段三維持 `gemini-3.8-flash` 整份文件翻譯，見 `docs/workflow-design.md`、`docs/rationale.md`、`docs/history.md`。未擴跑 74 頁。
@@ -34,7 +35,7 @@
 - `.env` 的 `GEMINI_API_KEY`（`AQ.A...` 格式，走 AI Studio Batch Paid Tier）是否真的從免費贈送額度扣抵**尚未驗證**（使用者表示回家再查 Cloud Billing）；在未獲確認與明確授權前，**禁止執行任何會呼叫 Gemini API 的腳本**。
 - `gemini-3.8-flash` 半價促銷至 **2026-12-31**（Batch 推估全量合計約 USD 38.55；2027-01-01 起約 USD 77）；密集四欄頁（如 `p73`）R2 入庫前須加 XY-cut 欄位閱讀順序校正；本機 `PaddleOCR-VL-1.8` 留作離線備援。
 - Mac 已備份並執行 NARA 分類，15 份文件均已分類，與備份逐列比對 1,101 個 blocks 無差異。無需重跑分類。
-- 條件式例行檢查（B5）：部署、發版與 hook 接線變更不適用。備份及 SQLite 完整性檢查通過，`python3 -X utf8 -m unittest discover -s tests -v` 通過（8/8）。
+- 條件式例行檢查（B5）：部署、發版與 hook 接線變更不適用。備份及 SQLite 完整性檢查通過，`python3 -X utf8 -m unittest discover -s tests -v` 通過（含 R1d）。
 
 ## repo 外成果
 

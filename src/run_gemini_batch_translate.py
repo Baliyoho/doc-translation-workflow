@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import collections
 import html
 import json
@@ -116,11 +117,16 @@ def load_documents_with_ocr(db_path: pathlib.Path, ocr_dir: pathlib.Path) -> lis
         translatable_blocks = []
         for p in conn.execute("SELECT * FROM pages WHERE document_id=? ORDER BY page_index", (d["id"],)).fetchall():
             pid = p["id"]
-            ocr_rec = json.loads((ocr_dir / f"page_{pid:04d}.json").read_text(encoding="utf-8"))
+            raw = (ocr_dir / f"page_{pid:04d}.json").read_bytes()
+            ocr_rec = json.loads(raw)
+            if ocr_rec.get("sha256", p["sha256"]) != p["sha256"]:
+                raise ValueError(f"OCR 來源影像不符 {pid}")
             p_blks = ocr_rec.get("blocks") or []
             pages.append(
                 {
                     "page_id": pid,
+                    "sha256": p["sha256"],
+                    "ocr_sha256": hashlib.sha256(raw).hexdigest(),
                     "page_index": p["page_index"],
                     "file": pathlib.Path(p["media_rel_path"]).name,
                     "img": p["cache_rel_path"],
@@ -233,6 +239,12 @@ def submit_translate_batches(
         print(f"  建立成功：{job.name} (state={job.state})", flush=True)
         meta["jobs"][mid] = {
             "model": mid,
+            "page_sources": {
+                str(p["page_id"]): {"sha256": p["sha256"], "ocr_sha256": p["ocr_sha256"]}
+                for doc in docs for p in doc["pages"]
+            },
+            "prompt_version": hashlib.sha256(build_system_prompt(glossary_text).encode()).hexdigest(),
+            "glossary_version": hashlib.sha256(glossary_text.encode()).hexdigest(),
             "slug": model_slug(mid),
             "job_name": job.name,
             "src_file": uploaded.name,
@@ -251,6 +263,7 @@ def parse_and_save_translate_result(
     model_id: str,
     docs: list[dict],
     data_root: pathlib.Path,
+    job_info: dict | None = None,
 ) -> dict:
     slug = model_slug(model_id)
     out_dir = data_root / "raw_runs" / f"translate_{slug}"
@@ -339,7 +352,11 @@ def parse_and_save_translate_result(
                     matched_uids += 1
                     total_zh_chars += len(strip_html_text(zh_map[uid]))
             (out_dir / f"page_{pid:04d}.json").write_text(
-                json.dumps({"page_id": pid, "document_id": doc["document_id"], "model": model_id, "translations": p_trans}, ensure_ascii=False, indent=2) + "\n",
+                json.dumps({"page_id": pid, "document_id": doc["document_id"], "model": model_id,
+                            **(job_info or {}).get("page_sources", {}).get(str(pid), {}),
+                            "prompt_version": (job_info or {}).get("prompt_version"),
+                            "glossary_version": (job_info or {}).get("glossary_version"),
+                            "translations": p_trans}, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
 
@@ -398,7 +415,7 @@ def poll_translate_batches(
             jinfo["state"] = state
             print(f"[{time.strftime('%H:%M:%S')}] translate/{mid:<18} {state}", flush=True)
             if state == "JOB_STATE_SUCCEEDED":
-                s = parse_and_save_translate_result(client, job, mid, docs, data_root)
+                s = parse_and_save_translate_result(client, job, mid, docs, data_root, jinfo)
                 summaries[mid] = s
                 jinfo["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 print(

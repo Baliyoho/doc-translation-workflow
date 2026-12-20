@@ -8,12 +8,13 @@ import re
 import sqlite3
 from typing import Any
 
+import portability
+
 VALID_TAG_KINDS = ("curated", "folder", "nara")
 HIERARCHICAL_TAG_KINDS = ("folder", "nara")
 
 SCHEMA_SQL = """
-PRAGMA foreign_keys = ON;
-PRAGMA journal_mode = WAL;
+
 
 CREATE TABLE IF NOT EXISTS documents (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -311,22 +312,17 @@ def _backfill_folder_tag_parents(conn: sqlite3.Connection) -> None:
 
 def migrate_schema(conn: sqlite3.Connection) -> None:
     """冪等升級既有資料庫結構（document_tags 來源／防覆蓋／層級，與 tags.kind ＋ tags.parent_id 父子樹）。"""
-    changed = False
 
     dt_cols = {r["name"] for r in conn.execute("PRAGMA table_info(document_tags)").fetchall()}
     if "source" not in dt_cols:
         conn.execute("ALTER TABLE document_tags ADD COLUMN source TEXT NOT NULL DEFAULT 'folder'")
-        changed = True
     if "removed" not in dt_cols:
         conn.execute("ALTER TABLE document_tags ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
-        changed = True
     if "level" not in dt_cols:
         conn.execute("ALTER TABLE document_tags ADD COLUMN level INTEGER NOT NULL DEFAULT 0")
-        changed = True
     if "updated_at" not in dt_cols:
         conn.execute("ALTER TABLE document_tags ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
         conn.execute("UPDATE document_tags SET updated_at = datetime('now') WHERE updated_at = ''")
-        changed = True
 
     tag_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tags)").fetchall()}
     tags_sql_row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tags'").fetchone()
@@ -338,55 +334,48 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
         added_parent = "parent_id" not in tag_cols
 
     if need_rebuild_tags:
-        conn.commit()
-        conn.execute("PRAGMA foreign_keys = OFF")
-        try:
+        conn.execute(
+            """
+            CREATE TABLE tags_new (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                name      TEXT NOT NULL,
+                kind      TEXT NOT NULL DEFAULT 'curated' CHECK (kind IN ('curated', 'folder', 'nara')),
+                parent_id INTEGER REFERENCES tags_new(id) ON DELETE SET NULL
+            )
+            """
+        )
+        if "kind" in tag_cols and "parent_id" in tag_cols:
             conn.execute(
                 """
-                CREATE TABLE tags_new (
-                    id        INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name      TEXT NOT NULL,
-                    kind      TEXT NOT NULL DEFAULT 'curated' CHECK (kind IN ('curated', 'folder', 'nara')),
-                    parent_id INTEGER REFERENCES tags_new(id) ON DELETE SET NULL
-                )
+                INSERT INTO tags_new (id, name, kind, parent_id)
+                SELECT id, name, kind, parent_id FROM tags
                 """
             )
-            if "kind" in tag_cols and "parent_id" in tag_cols:
-                conn.execute(
-                    """
-                    INSERT INTO tags_new (id, name, kind, parent_id)
-                    SELECT id, name, kind, parent_id FROM tags
-                    """
-                )
-            elif "kind" in tag_cols:
-                conn.execute(
-                    """
-                    INSERT INTO tags_new (id, name, kind, parent_id)
-                    SELECT id, name, kind, NULL FROM tags
-                    """
-                )
-            else:
-                conn.execute(
-                    """
-                    INSERT INTO tags_new (id, name, kind, parent_id)
-                    SELECT t.id, t.name,
-                           CASE
-                               WHEN EXISTS (
-                                   SELECT 1 FROM document_tags dt
-                                   WHERE dt.tag_id = t.id AND dt.source = 'folder'
-                               ) THEN 'folder'
-                               ELSE 'curated'
-                           END,
-                           NULL
-                    FROM tags t
-                    """
-                )
-            conn.execute("DROP TABLE tags")
-            conn.execute("ALTER TABLE tags_new RENAME TO tags")
-            conn.commit()
-        finally:
-            conn.execute("PRAGMA foreign_keys = ON")
-        changed = True
+        elif "kind" in tag_cols:
+            conn.execute(
+                """
+                INSERT INTO tags_new (id, name, kind, parent_id)
+                SELECT id, name, kind, NULL FROM tags
+                """
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO tags_new (id, name, kind, parent_id)
+                SELECT t.id, t.name,
+                       CASE
+                           WHEN EXISTS (
+                               SELECT 1 FROM document_tags dt
+                               WHERE dt.tag_id = t.id AND dt.source = 'folder'
+                           ) THEN 'folder'
+                           ELSE 'curated'
+                       END,
+                       NULL
+                FROM tags t
+                """
+            )
+        conn.execute("DROP TABLE tags")
+        conn.execute("ALTER TABLE tags_new RENAME TO tags")
 
     # 以表達式唯一索引確保同類別、同父節點下名稱唯一（不同父資料夾底下可允許同名子資料夾）
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_unique_path ON tags(kind, COALESCE(parent_id, 0), name)")
@@ -397,7 +386,6 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
 
     if added_parent:
         _backfill_folder_tag_parents(conn)
-        changed = True
     else:
         # 確保 level 快取欄一致
         unleveled = conn.execute(
@@ -409,10 +397,6 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
         ).fetchone()[0]
         if unleveled > 0:
             sync_folder_tag_levels(conn)
-            changed = True
-
-    if changed:
-        conn.commit()
 
 
 def connect(db_path: pathlib.Path) -> sqlite3.Connection:
@@ -420,9 +404,35 @@ def connect(db_path: pathlib.Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(SCHEMA_SQL)
-    migrate_schema(conn)
-    return conn
+    try:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version == portability.VERSION:
+            return conn
+        if version != 0:
+            raise ValueError(f"不支援資料庫版本 {version}")
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if tables:
+            if not {"documents", "pages", "blocks"} <= tables:
+                raise ValueError("無法辨識典藏資料庫")
+            portability.backup(conn, db_path, "pre-v1")
+        # Old tag migrations rebuild a referenced table. Check all FKs before commit.
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_SQL)
+        # Another opener may have upgraded the same v0 database while we waited.
+        if conn.execute("PRAGMA user_version").fetchone()[0] == portability.VERSION:
+            conn.rollback()
+            conn.execute("PRAGMA foreign_keys=ON")
+            return conn
+        migrate_schema(conn)
+        portability.install_v1(conn)
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+    except Exception:
+        conn.rollback()
+        conn.close()
+        raise
 
 
 def ensure_tag(

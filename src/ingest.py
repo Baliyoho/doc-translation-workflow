@@ -9,6 +9,8 @@ import pathlib
 import re
 import struct
 
+from contextlib import closing
+from portability import backup, configure, validate_relative
 from db import attach_folder_path, connect
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
@@ -62,11 +64,21 @@ def ingest_directory(
     media_root: pathlib.Path,
     db_path: pathlib.Path,
     *,
-    enable_prefix_split: bool = True,
+    enable_prefix_split: bool | None = None,
+    profile_path: pathlib.Path | None = None,
 ) -> dict:
     """唯讀掃描 media_root，依方案 3-2 寫入 documents / tags / pages。"""
     media_root = media_root.resolve()
-    conn = connect(db_path)
+    with closing(connect(db_path)) as conn, conn:
+        if conn.execute("SELECT 1 FROM documents LIMIT 1").fetchone():
+            backup(conn, db_path, "pre-ingest")
+        profile = configure(conn, profile_path)
+        if enable_prefix_split is None:
+            enable_prefix_split = profile.get("prefix_split", True)
+        return _scan(conn, media_root, enable_prefix_split, profile)
+
+
+def _scan(conn, media_root, enable_prefix_split, profile):
 
     leaf_map: dict[pathlib.Path, list[pathlib.Path]] = collections.defaultdict(list)
     for p in media_root.rglob("*"):
@@ -86,9 +98,13 @@ def ingest_directory(
         files = sorted(leaf_map[folder], key=lambda p: natural_sort_key(p.name))
         rel_dir = folder.relative_to(media_root)
         parts = rel_dir.parts
-        collection = parts[0] if parts else media_root.name
+        collection = profile.get("collection") or (parts[0] if parts else media_root.name)
+        if not parts:
+            existing = conn.execute("SELECT collection FROM documents WHERE source_rel_path='.' LIMIT 1").fetchone()
+            if existing:
+                collection = existing[0]
         parent_tags = list(parts[:-1]) if len(parts) > 1 else []
-        leaf_name = parts[-1] if parts else media_root.name
+        leaf_name = parts[-1] if parts else collection
 
         # 檢查是否為多日期前綴資料夾（方案 3-2）
         grouped: dict[str, list[pathlib.Path]] = collections.defaultdict(list)
@@ -142,7 +158,8 @@ def ingest_directory(
             attach_folder_path(conn, doc_id, doc_tags, source="folder")
 
             for idx, fpath in enumerate(g_files, start=1):
-                rel_media = fpath.relative_to(media_root).as_posix()
+                rel_media = validate_relative(fpath.relative_to(media_root).as_posix())
+                fpath.resolve().relative_to(media_root)
                 w, h = image_dimensions(fpath)
                 digest = sha256_file(fpath)
                 dup = 1 if DUP_NAME_RE.search(fpath.name) else 0
@@ -165,9 +182,7 @@ def ingest_directory(
                 )
                 stats["pages"] += 1
 
-    conn.commit()
     stats["tags"] = conn.execute("SELECT COUNT(*) FROM tags").fetchone()[0]
-    conn.close()
     return stats
 
 
@@ -176,8 +191,9 @@ def main() -> None:
     parser.add_argument("--media-root", required=True, type=pathlib.Path)
     parser.add_argument("--db", required=True, type=pathlib.Path)
     parser.add_argument("--no-prefix-split", action="store_true", help="關閉多日期前綴自動拆份（退回方案 3-1）")
+    parser.add_argument("--profile", type=pathlib.Path)
     args = parser.parse_args()
-    stats = ingest_directory(args.media_root, args.db, enable_prefix_split=not args.no_prefix_split)
+    stats = ingest_directory(args.media_root, args.db, enable_prefix_split=False if args.no_prefix_split else None, profile_path=args.profile)
     for k, v in stats.items():
         print(f"  {k}: {v}")
 

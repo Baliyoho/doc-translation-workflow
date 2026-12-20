@@ -468,7 +468,7 @@ def main() -> None:
         print(f"已重生互動預覽頁：{preview_path}")
         return
     if db_path.exists():
-        db_path.unlink()
+        raise FileExistsError("試跑需要新的 --data-root，避免覆寫已有典藏")
 
     print("=== 1. 方案 3-2 入庫掃描 ===")
     ingest_stats = ingest_directory(args.media_root, db_path, enable_prefix_split=True)
@@ -480,7 +480,7 @@ def main() -> None:
     conn = connect(db_path)
     run_id = conn.execute(
         "INSERT INTO runs (stage, model_name, prompt_version, notes) VALUES (?, ?, ?, ?)",
-        ("vision_ocr_pilot", "apple-vision-accurate", "v1", f"media_root={args.media_root}"),
+        ("vision_ocr_pilot", "apple-vision-accurate", "v1", "vision_ocr"),
     ).lastrowid
     pages = [dict(r) for r in conn.execute("SELECT id, document_id, page_index, media_rel_path FROM pages ORDER BY id").fetchall()]
     conn.commit()
@@ -509,11 +509,11 @@ def main() -> None:
         if r["avg_confidence"] < 0.90:
             low_conf_pages.append((pid, r["avg_confidence"]))
 
-        conn.execute("DELETE FROM blocks WHERE page_id = ?", (pid,))
+        conn.execute("INSERT INTO page_runs VALUES(?,?,?)", (pid, run_id, '{"stage":"vision_ocr"}'))
         conn.executemany(
             """
-            INSERT INTO blocks (page_id, reading_order, block_type, ymin, xmin, ymax, xmax, text_en, confidence)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO blocks (page_id, reading_order, block_type, ymin, xmin, ymax, xmax, text_en, confidence, run_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 (
@@ -525,7 +525,7 @@ def main() -> None:
                     b["bbox"][2],
                     b["bbox"][3],
                     b["text_en"],
-                    b["confidence"],
+                    b["confidence"], run_id,
                 )
                 for b in r["blocks"]
             ],

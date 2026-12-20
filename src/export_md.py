@@ -169,6 +169,8 @@ def _render_doc_markdown(
     lines = [
         "---",
         f"doc_id: {code}",
+        f"archive_uid: {doc['archive_uid']}",
+        f"document_uid: {doc['document_uid']}",
         f"db_id: {doc['id']}",
         f"title: {_yaml_escape(doc['title'])}",
         f"collection: {_yaml_escape(doc['collection'])}",
@@ -232,7 +234,7 @@ def export_docs_md(db_path: pathlib.Path, out_dir: pathlib.Path, *, doc_ids: lis
     docs = [
         dict(r)
         for r in conn.execute(
-            "SELECT id, title, collection, source_rel_path, group_key, page_count FROM documents ORDER BY id"
+            "SELECT id, document_uid, (SELECT archive_uid FROM archive) AS archive_uid, title, collection, source_rel_path, group_key, page_count FROM documents ORDER BY id"
         ).fetchall()
     ]
 

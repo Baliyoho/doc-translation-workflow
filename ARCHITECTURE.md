@@ -1,6 +1,6 @@
 # ARCHITECTURE — 文檔翻譯工作流 由什麼組成
 
-> 最後更新：2026-12-20（補入 NARA 分類器與測試索引）
+> 最後更新：2026-12-20（補入 R1d 資料庫遷移與測試入口）
 
 本檔是找東西的起點：這個專案由什麼組成、東西放哪、要找什麼看哪份、哪一份是權威版。規則在 [AGENTS.md](AGENTS.md)，現在做到哪在 [HANDOFF.md](HANDOFF.md)，兩者都不在這裡重述。
 
@@ -76,6 +76,7 @@
 
 | 目錄／元件 | 職責 | 進入點 | 相依 |
 |---|---|---|---|
+| `src/portability.py` | R1d 典藏身分、SQLite 快照、結構升級、專案設定、處理與修訂紀錄 | 由 `db.connect` 和入庫工具呼叫 | `tests/test_portability.py` |
 | `src/db.py` | SQLite + FTS5 資料庫初始化、遷移、三軌標籤（`curated`／`folder`／`nara` 父子樹）防覆蓋、CJK bigram 檢索與全文查詢 | `from db import connect` | Python 3.12+（`sqlite3`） |
 | `src/nara_classify.py` | 依 `docs/nara歸檔規範.md` 與官網對照表，自檔名／路徑／首頁 OCR 推斷 `RG → Series → Box` 層級標籤與 `metadata_json["nara"]` | `python3 -X utf8 src/nara_classify.py --data-root pilot_data` | `src/db.py`、`src/export_md.py` |
 | `src/storage.py` | `MediaStorage` 媒體讀取抽象層（本機／NAS 檔案系統＋物件儲存 URL 前綴預留介面） | `from storage import LocalMediaStorage` | Python 3.12+ |

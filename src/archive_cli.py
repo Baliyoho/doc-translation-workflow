@@ -297,7 +297,7 @@ def cmd_show(args: argparse.Namespace) -> int:
     did = parse_doc_id(args.doc_ref)
     conn = connect(args.data_root / "db" / "archive.sqlite")
     doc = conn.execute(
-        "SELECT id, title, collection, source_rel_path, page_count FROM documents WHERE id = ?",
+        "SELECT id, document_uid, (SELECT archive_uid FROM archive) AS archive_uid, title, collection, source_rel_path, page_count FROM documents WHERE id = ?",
         (did,),
     ).fetchone()
     if doc is None:
@@ -319,7 +319,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         ).fetchall()
     ]
 
-    page_sql = "SELECT id, page_index, media_rel_path, cache_rel_path, rotation FROM pages WHERE document_id = ?"
+    page_sql = "SELECT id, page_uid, page_index, media_rel_path, cache_rel_path, rotation FROM pages WHERE document_id = ?"
     page_params: list[Any] = [did]
     if args.page is not None:
         page_sql += " AND page_index = ?"
@@ -331,6 +331,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         p["blocks"] = [
             {
                 "id": b["id"],
+                "block_uid": b["block_uid"],
                 "reading_order": b["reading_order"],
                 "block_type": b["block_type"],
                 "text_en": strip_html_text(b["text_en"]),
@@ -339,7 +340,7 @@ def cmd_show(args: argparse.Namespace) -> int:
             }
             for b in conn.execute(
                 """
-                SELECT id, reading_order, block_type, text_en, text_zh, text_zh_edited
+                SELECT id, block_uid, reading_order, block_type, text_en, text_zh, text_zh_edited
                 FROM blocks
                 WHERE page_id = ?
                 ORDER BY reading_order ASC, id ASC
@@ -352,6 +353,8 @@ def cmd_show(args: argparse.Namespace) -> int:
     result = {
         "doc_code": f"D{doc['id']:04d}",
         "id": doc["id"],
+        "document_uid": doc["document_uid"],
+        "archive_uid": doc["archive_uid"],
         "title": doc["title"],
         "collection": doc["collection"],
         "source_rel_path": doc["source_rel_path"],

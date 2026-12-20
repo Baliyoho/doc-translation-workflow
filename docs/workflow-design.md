@@ -1,6 +1,6 @@
 # 標準化文檔翻譯工作流設計（Workflow Design）
 
-> 最後更新：2026-12-20（確認階段三正式翻譯模型）
+> 最後更新：2026-12-20（新增 R1d 可攜性基礎與交換規格）
 
 本檔記載本專案現行定案的系統設計規格（現況）；各決策的裁定經過與被否決選項見 [docs/history.md](history.md)，專案名詞對照見 [docs/glossary.md](glossary.md)。
 
@@ -76,8 +76,39 @@
 
 - **Agent 友善純文字衍生層（`docs_md/`）與查詢 CLI**：
   - 採**中英同檔名分檔（`en/` 與 `zh/`）**，免去 `bbox` 座標雜訊與雙語混排的 token 浪費，支援任意 Agent 直接 `grep`／`read_file` 或匯入 Obsidian／NotebookLM／RAG。
-  - 每份 `.md` 附 YAML Frontmatter（`doc_id`、`title`、`tags`〔正式歸類標籤〕、`folder_tags`〔原資料夾標籤〕、`source_rel_path`、`page_count`），內文依校正後閱讀順序以 `## Page N (<檔名>) {#pXXXX}` 分段、HTML 表格轉為標準 Markdown Table。
+  - 每份 `.md` 附 YAML Frontmatter（`doc_id`、`archive_uid`、`document_uid`、`title`、`tags`〔正式歸類標籤〕、`folder_tags`〔原資料夾標籤〕、`source_rel_path`、`page_count`），內文依校正後閱讀順序以 `## Page N (<檔名>) {#pXXXX}` 分段、HTML 表格轉為標準 Markdown Table。
   - **檔名不綁標籤**：固定以 `D0001-<slug>.md` 命名，日後無論如何重分文件標籤，既有檔案路徑皆不斷鏈，只需從 SQLite 秒速重建更新 YAML Frontmatter 與 `INDEX.md`。
   - 另於 R2／R3 提供輕量查詢 CLI，讓具終端權限的 Agent 可直查 SQLite FTS5 與 `tags` 後跳讀對應 `.md`。
 - 備份策略：大體積唯讀原圖（~10 GB）走本地／NAS 磁碟備份；高價值小體積資料（`db/` ＋ `raw_runs/`，合計 ~100 MB）可定期同步雲端異地備份；`docs_md/`（~30–35 MB）亦可隨時由 `db/` 重建或直接提供 Agent 掛載。
 - 媒體讀取層抽象為 `MediaStorage` 介面（預設本機／NAS 檔案系統，日後可擴充物件儲存網址前綴）。
+
+## 6. R1d 可攜性與跨計畫引用
+
+資料的生命週期應長於程式。保留可獨立理解的原始資料、識別碼、處理條件、人工成果與關聯，使其他程式能驗證來源。
+
+### 已實作的基礎（schema_version 1）
+
+- 一庫一典藏。單列 `archive` 保存 `archive_uid` 與 `profile_json`。文件、頁面、區塊、標籤、術語、處理批次分別有 `document_uid`、`page_uid`、`block_uid`、`tag_uid`、`glossary_uid`、`run_uid`。SQLite 生成 UUID v4，唯一索引防重，更新觸發器保護既有值。整數主鍵、D 編號、頁次、檔名僅供庫內操作。備份與搬遷保留所有 UUID，從原圖另建新庫則產生新身分。
+- 由區塊沿頁面、文件回查集合、原始相對路徑、頁面 SHA-256 與文件 `metadata_json`。媒體路徑相對於媒體根目錄，快取相對於資料根目錄，分隔符用 `/`。同一路徑換圖會撤回整批入庫。相同圖片出現在不同檔案脈絡時保留兩者。
+- 程式碼留在 repo，原圖與資料庫獨立存放。入庫可指定外部 JSON 設定，涵蓋集合、典藏來源、來源語言、目標語言與日期前綴切分。快照存入典藏，重掃沿用，避免綁死本機設定路徑。語言欄目前描述資料，正式流程仍採英翻繁中。術語種子可另指定，匯入只新增缺項。
+- `blocks.run_id` 指向目前產生區塊的批次，`page_runs` 留下各頁每次處理的關聯。新 Gemini 批次在提交時記錄影像指紋與 Prompt 版本（OCR 提示或翻譯系統提示的 SHA-256），翻譯另記實際注入術語文字與 OCR 底稿的 SHA-256。回填時 `provenance_json` 分列 OCR／翻譯模型、版本與原始 JSON 指紋，匯入用種子指紋另存 `runs.notes`。指紋用來核對版本，重現仍需保存原設定、請求及底稿。舊資料缺乏證據時保留空值，不臆測舊批次關聯。
+- `text_en`、`text_zh`、`text_zh_edited` 分存。人工更新及清除均記入 `edit_history`，保留區塊 UUID、前後值與 UTC 時間。重匯只在同頁且類別、座標、原文完全一致並唯一時沿用區塊，允許改序及新增。既有區塊消失、切分改變、譯文遺失或來源衝突時整批回滾。舊底稿可能只有庫內編號，僅搭配原庫使用。
+- `PRAGMA user_version` 記錄結構版本。v0 首開先用 SQLite Backup API 產生獨立快照並驗完整性，再於交易中升級、驗外鍵及寫版本。失敗回滾，遇未知版本拒絕開啟。操作及還原見 [README](../README.md)。
+
+### 第二層定案規格（尚未提供打包、交換或合併工具）
+
+**資料包**。根目錄放 `manifest.json`、`checksums.sha256` 與 `README.md`。清單必填 `package_uid`（每次匯出新建）、`archive_uid`、`package_version`、`schema_version`、`exchange_version`、`kind`、名稱、典藏來源、建立及更新時間（UTC）、語言、實體筆數、各檔相對路徑與大小、外部相依及權利說明。未知授權標為未知。三種版本獨立演進，讀取端拒絕不支援的主要版本。校驗檔列出除自身外各檔 SHA-256。禁止絕對路徑、越界路徑與憑證。
+
+| 包型 | 必備內容 | 可還原範圍 |
+|---|---|---|
+| full | 一致的資料庫快照、原圖副本、快取、底稿、設定、交換資料與 Markdown | 整庫離線搬遷，逐頁驗原圖指紋 |
+| reader | 閱讀用資料庫快照、快取、雙語文字 | 可閱讀與搜尋，原圖或底稿缺項列入清單 |
+| text | JSONL、Markdown、術語與來源資訊 | 可重建文字與關聯，影像以 UUID 與指紋引用 |
+
+**交換**。`exchange/` 使用 UTF-8 JSONL，每行一筆，每類一檔。沿用同名資料表欄位，排除本地整數主鍵，所有外鍵換成相應 UUID，每筆帶來源 `archive_uid`。涵蓋 archive、documents、pages、blocks、tags、document_tags、glossary、runs、page_runs、edit_history。保留父標籤、已移除關聯、原始表格、轉正方向、0–1000 座標、閱讀順序、人工修訂與歷史。歷史列另給永久事件 UUID。缺值用 JSON null，保留空字串。FTS 由內容重建。往返驗收比對 UUID 集合、外鍵、原文、譯文、校訂、標籤和指紋。
+
+**引用與多庫**。各庫可獨立備份、使用及聯合查詢。外部引用以 `archive_uid / 實體類別 / 實體 UUID` 表示，需要固定版本時再附批次 UUID 或快照識別碼。實體合併後保留原典藏身分與引用對照。區塊重切需記錄新舊多對多對照，無法確定時留給人工確認。
+
+**合併**。先預覽新增、重複及衝突，再備份並於交易內執行。相同 UUID 同內容跳過、異內容列衝突。異 UUID 同指紋可共用影像位元組，保留兩份典藏關係。同路徑不同內容依來源典藏分目錄。機器結果與人工修訂並存，人工版本優先顯示，兩份校訂不同則保留雙方待裁定。標籤比對來源、類別、完整父鏈及名稱，術語按計畫、語言與適用範圍區分。匯入重跑不得產生重複列。
+
+**擴充**。語言採 BCP 47（如 `en`、`zh-Hant`），交換時以語言及版本區分原文、機譯和校訂。專案設定可再指定分類器、切分規則、模型、Prompt 和術語資源的相對位置及版本。機構欄位以 `metadata_json` 下的命名空間隔離（如 `nara`），保留來源機構、原編號、取得日期及權利資訊。未知擴充欄位原樣往返。

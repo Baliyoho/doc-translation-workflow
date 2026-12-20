@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import base64
 import collections
 import html
@@ -125,7 +126,7 @@ def load_pages(db_path: pathlib.Path, limit: int | None = None) -> list[dict]:
         dict(r)
         for r in conn.execute(
             """
-            SELECT p.id, p.document_id, p.page_index, p.media_rel_path, p.cache_rel_path, p.rotation, d.title AS doc_title
+            SELECT p.id, p.sha256, p.document_id, p.page_index, p.media_rel_path, p.cache_rel_path, p.rotation, d.title AS doc_title
             FROM pages p
             JOIN documents d ON d.id = p.document_id
             ORDER BY p.id
@@ -220,6 +221,8 @@ def submit_batches(
         print(f"  建立成功：{job.name} (state={job.state})", flush=True)
         existing_jobs["jobs"][mid] = {
             "model": mid,
+            "page_sources": {str(p["id"]): {"sha256": p["sha256"]} for p in pages},
+            "prompt_version": hashlib.sha256(OCR_PROMPT.encode()).hexdigest(),
             "slug": model_slug(mid),
             "job_name": job.name,
             "src_file": uploaded.name,
@@ -239,6 +242,7 @@ def parse_and_save_batch_result(
     model_id: str,
     pages_by_key: dict[str, dict],
     data_root: pathlib.Path,
+    job_info: dict | None = None,
 ) -> dict:
     slug = model_slug(model_id)
     out_dir = data_root / "raw_runs" / f"gemini_{slug}"
@@ -339,6 +343,8 @@ def parse_and_save_batch_result(
             "page_index": pinfo["page_index"],
             "cache_rel_path": pinfo["cache_rel_path"],
             "model": model_id,
+            **(job_info or {}).get("page_sources", {}).get(str(pid), {}),
+            "prompt_version": (job_info or {}).get("prompt_version"),
             "finish_reason": finish_reason,
             "parse_error": parse_err,
             "usage": {
@@ -410,7 +416,7 @@ def poll_batches(
             print(f"[{time.strftime('%H:%M:%S')}] {mid:<20} {state}{stat_str}", flush=True)
 
             if state == "JOB_STATE_SUCCEEDED":
-                summary = parse_and_save_batch_result(client, job, mid, pages_by_key, data_root)
+                summary = parse_and_save_batch_result(client, job, mid, pages_by_key, data_root, jinfo)
                 summaries[mid] = summary
                 jinfo["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 print(

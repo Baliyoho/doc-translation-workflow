@@ -2,11 +2,17 @@
 
 將英文歷史檔案經由 OCR、中文翻譯並透過圖形介面閱讀，同時建立標準化的流水線設計、成品格式與儲存方式。
 
-> 最後更新：2026-12-19（補齊 R3 薄後端動態疊層輕量殼、Agent 查詢 CLI 與自動化測試用法）
+> 最後更新：2026-12-20（新增 R1d 升級、還原與搬遷說明）
 
 ## 為什麼做
 
 處理大量英文歷史檔案時，需要一套可重複、標準化的工作流程：先進行 OCR 辨識，再翻譯為中文，最後提供圖形介面方便閱讀與查閱；同時釐清並定案整條流水線的設計、成品格式與儲存方式。
+
+## 既有資料庫首次升級
+
+**同一個舊庫有多台電腦的副本時，只在一份主副本首次升級，再同步升級後的資料庫。** 分別升級會產生不同的永久 UUID。先停用其他寫入程式，確認原始影像與底稿已備份。下列閱讀器、CLI 及入庫工具透過 `db.connect` 首次開啟舊庫時，會自動備份到資料庫旁的 `backups/`，再升至 v1。重掃與底稿重匯也會為既有文件庫建立快照，位置印在標準錯誤輸出。
+
+還原時先停用服務，保留現況。把所選快照複製到**新資料根目錄**的 `db/archive.sqlite`，勿混入舊 WAL 或 SHM。用 SQLite 執行 `PRAGMA integrity_check` 及 `PRAGMA foreign_key_check`，確認分別為 ok 與零列。還原舊版結構請配合同版本程式。搬遷時另帶 `cache/`、`raw_runs/` 和原圖，確認外接媒體根目錄。Windows 的 `pilot_data/` 本身不含原圖。
 
 ## 快速開始
 
@@ -40,9 +46,24 @@ python3 -X utf8 src/archive_cli.py export-md
 python3 -X utf8 src/import_raw_runs.py --data-root pilot_data
 ```
 
+### 4. 建立獨立典藏與取得引用識別碼
+
+可在資料根目錄建立選用的 `profile.json`。以下指令以 repo 外的資料夾為例。
+
+```json
+{"collection":"NARA","source":"NARA","source_language":"en","target_language":"zh-Hant","prefix_split":true}
+```
+
+```bash
+python3 -X utf8 src/ingest.py --media-root ../archive/media --db ../archive/db/archive.sqlite --profile ../archive/profile.json
+python3 -X utf8 src/archive_cli.py --data-root ../archive show D0001 --json
+```
+
+設定快照隨庫保存，重掃可省略 `--profile`。有專案術語時匯入指定 `--glossary-seed`，只補缺項。跨庫引用請保存 JSON 中的典藏與實體 UUID。重匯若發現底稿與既有區塊不符，先核對來源及切分差異。Vision 試跑須用新資料根目錄。打包、合併與完整交換工具尚待開發，見[規格](docs/workflow-design.md)。
+
 ## 開發與驗證
 
-執行 R3 端對端自動化測試（不依賴本機資料包、不呼叫任何付費 API）：
+執行 R1d 與 R3 自動化測試（不依賴本機資料包、不呼叫任何付費 API）：
 
 ```bash
 python3 -X utf8 -m unittest discover -s tests -v
