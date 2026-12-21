@@ -25,6 +25,7 @@
     zoom: "fit", // "fit" | number (e.g. 1.0, 1.25)
     fontScale: 1.0, // 使用者微調覆蓋中文字級倍率
     naraTagEditMode: false, // NARA分類平常唯讀，點「⋯」才進入編輯
+    naraStatusLegendOpen: false, // 點擊狀態圓點展開四種查證狀態說明
     folderTagEditMode: false, // 資料夾標籤平常唯讀，點「⋯」才進入編輯
   };
 
@@ -42,7 +43,8 @@
     prevPageBtn: document.getElementById("prevPageBtn"),
     nextPageBtn: document.getElementById("nextPageBtn"),
     pageSelect: document.getElementById("pageSelect"),
-    viewModeBtn: document.getElementById("viewModeBtn"),
+    viewSingleBtn: document.getElementById("viewSingleBtn"),
+    viewSideBtn: document.getElementById("viewSideBtn"),
     overlayModeBtn: document.getElementById("overlayModeBtn"),
     fontDownBtn: document.getElementById("fontDownBtn"),
     fontUpBtn: document.getElementById("fontUpBtn"),
@@ -293,6 +295,17 @@
     return { badge: "案卷", cls: "nara-lvl-4", title: "案卷 (File Unit)" };
   }
 
+  function splitNaraTagName(name, level) {
+    const raw = String(name || "").trim();
+    if (level === 1 || level === 2) {
+      const m = raw.match(/^([^｜|]+)[｜|](.+)$/);
+      if (m) {
+        return { code: m[1].trim(), title: m[2].trim() };
+      }
+    }
+    return { code: raw, title: "" };
+  }
+
   function renderTagCloud() {
     els.tagCloud.innerHTML = "";
     if (state.navMode !== "tags") {
@@ -361,10 +374,13 @@
       const hasCh = parentHasChildren.has(t.id);
       const isCollapsed = state.collapsedNaraIds.has(t.id);
       const isAct = state.activeTag && state.activeTag !== "__unclassified__" && state.activeTag.id === t.id;
-      const lvlMeta = getNaraLevelMeta(t.level || depth + 1);
+      const lvlNum = t.level || depth + 1;
+      const lvlMeta = getNaraLevelMeta(lvlNum);
+      const { code: naraCode, title: naraTitle } = splitNaraTagName(t.name, lvlNum);
+      const hasSub = Boolean(naraTitle);
 
       const row = document.createElement("div");
-      row.className = "folder-tag-item nara-tag-item" + (isAct ? " active" : "");
+      row.className = "folder-tag-item nara-tag-item" + (hasSub ? " has-sub" : "") + (isAct ? " active" : "");
       row.style.paddingLeft = `${4 + depth * 12}px`;
       row.title = `${lvlMeta.title}：${t.path || t.name}（${t.doc_count} 份文件）`;
 
@@ -386,17 +402,33 @@
       badge.textContent = lvlMeta.badge;
 
       const nameEl = document.createElement("span");
-      nameEl.className = "folder-tag-name";
-      nameEl.textContent = t.name;
+      nameEl.className = hasSub ? "folder-tag-name nara-tag-code" : "folder-tag-name";
+      nameEl.textContent = naraCode;
 
       const cntEl = document.createElement("span");
       cntEl.className = "folder-tag-cnt";
       cntEl.textContent = String(t.doc_count);
 
-      row.appendChild(toggle);
-      row.appendChild(badge);
-      row.appendChild(nameEl);
-      row.appendChild(cntEl);
+      if (hasSub) {
+        const mainLine = document.createElement("div");
+        mainLine.className = "nara-tag-main";
+        mainLine.appendChild(toggle);
+        mainLine.appendChild(badge);
+        mainLine.appendChild(nameEl);
+        mainLine.appendChild(cntEl);
+
+        const subLine = document.createElement("div");
+        subLine.className = "nara-tag-sub";
+        subLine.textContent = naraTitle;
+
+        row.appendChild(mainLine);
+        row.appendChild(subLine);
+      } else {
+        row.appendChild(toggle);
+        row.appendChild(badge);
+        row.appendChild(nameEl);
+        row.appendChild(cntEl);
+      }
 
       row.onclick = () => {
         state.activeTag = isAct ? null : { id: t.id, name: t.name, kind: "nara" };
@@ -631,6 +663,7 @@
     if (!state.currentDoc || state.currentDoc.id !== docId) {
       state.currentDoc = await api(`/api/documents/${docId}`);
       state.naraTagEditMode = false;
+      state.naraStatusLegendOpen = false;
       state.folderTagEditMode = false;
       expandAncestorsForDoc(state.currentDoc);
     }
@@ -811,7 +844,15 @@
       els.stage.appendChild(buildPane(page, "single"));
     }
 
-    els.viewModeBtn.textContent = state.viewMode === "side" ? "視圖：左右對照" : "視圖：單頁切換";
+    const isSide = state.viewMode === "side";
+    if (els.viewSingleBtn) {
+      els.viewSingleBtn.classList.toggle("active", !isSide);
+      els.viewSingleBtn.setAttribute("aria-pressed", !isSide ? "true" : "false");
+    }
+    if (els.viewSideBtn) {
+      els.viewSideBtn.classList.toggle("active", isSide);
+      els.viewSideBtn.setAttribute("aria-pressed", isSide ? "true" : "false");
+    }
     els.overlayModeBtn.textContent =
       state.overlayMode === "zh" ? "中文層疊" : "原圖";
     els.overlayModeBtn.disabled = state.viewMode === "side";
@@ -870,12 +911,50 @@
     }
     nara = nara || {};
 
-    const statusMeta = {
-      verified: { label: "官網已核實", cls: "is-verified" },
-      inferred: { label: "路徑推斷", cls: "is-inferred" },
-      manual: { label: "人工編修", cls: "is-manual" },
-      "": { label: "未分類", cls: "" },
-    }[nara.verification_status || ""] || { label: "未分類", cls: "" };
+    const statusItems = [
+      {
+        key: "verified",
+        label: "官網已核實",
+        cls: "is-verified",
+        desc: "已與 NARA Catalog 核對，重跑歸類不覆蓋",
+      },
+      {
+        key: "manual",
+        label: "人工編修",
+        cls: "is-manual",
+        desc: "已手動修改並受保護，重跑歸類不覆蓋",
+      },
+      {
+        key: "inferred",
+        label: "路徑推斷",
+        cls: "is-inferred",
+        desc: "由資料夾路徑自動推測，尚未上官網核實",
+      },
+      {
+        key: "",
+        label: "未分類",
+        cls: "is-empty",
+        desc: "尚未設定 NARA 著錄資料",
+      },
+    ];
+    const currentStatusKey = statusItems.some((s) => s.key === (nara.verification_status || ""))
+      ? (nara.verification_status || "")
+      : "";
+    const statusMeta = statusItems.find((s) => s.key === currentStatusKey) || statusItems[statusItems.length - 1];
+    const statusTip = `查證狀態：${statusMeta.label}（點擊展開四種狀態說明）`;
+    const legendOpen = state.naraStatusLegendOpen;
+    const statusLegendHtml = statusItems
+      .map((s) => {
+        const isCurrent = s.key === currentStatusKey;
+        return `<div class="nara-status-legend-row${isCurrent ? " is-current" : ""}">
+          <span class="nara-status-dot ${s.cls}" aria-hidden="true"></span>
+          <div class="nara-status-legend-text">
+            <span class="nara-status-legend-name">${esc(s.label)}${isCurrent ? '<span class="nara-status-current-tag">目前</span>' : ""}</span>
+            <span class="nara-status-legend-desc">${esc(s.desc)}</span>
+          </div>
+        </div>`;
+      })
+      .join("");
 
     const fmtNaidLink = (naid) =>
       naid
@@ -887,13 +966,35 @@
       return `${fmtNaidLink(naid)}${text ? `<span>${esc(text)}</span>` : ""}`;
     };
 
+    const fmtCodedCatalogRow = (label, labelCls, naid, code, fullName) => {
+      const c = String(code || "").trim();
+      const f = String(fullName || "").trim();
+      const hasDistinctFull = Boolean(c && f && !f.toUpperCase().startsWith(c.toUpperCase()));
+      let primaryHtml = '<span class="muted">—</span>';
+      let fullRowHtml = "";
+      if (hasDistinctFull) {
+        primaryHtml = `<div class="nara-val-primary"><span class="nara-val-code">${esc(c)}</span>${fmtNaidLink(naid)}</div>`;
+        fullRowHtml = `<div class="nara-val-sub is-fullrow">${esc(f)}</div>`;
+      } else if (c && !f) {
+        primaryHtml = `<div class="nara-val-primary"><span class="nara-val-code">${esc(c)}</span>${fmtNaidLink(naid)}</div>`;
+      } else if (naid && f) {
+        primaryHtml = `<div class="nara-val-primary">${fmtNaidLink(naid)}</div>`;
+        fullRowHtml = `<div class="nara-val-sub is-fullrow">${esc(f)}</div>`;
+      } else if (f) {
+        primaryHtml = "";
+        fullRowHtml = `<div class="nara-val-sub is-fullrow">${esc(f)}</div>`;
+      } else if (naid) {
+        primaryHtml = fmtCatalogCell(naid, "");
+      }
+      return `<div class="nara-grid-row${fullRowHtml ? " has-fullrow" : ""}">
+        <span class="nara-grid-label${labelCls ? ` ${labelCls}` : ""}">${esc(label)}</span>
+        <div class="nara-grid-val">${primaryHtml}</div>
+        ${fullRowHtml}
+      </div>`;
+    };
+
     const fmtPlainCell = (val) => (val ? `<span>${esc(val)}</span>` : '<span class="muted">—</span>');
 
-    const rgDisplayText = [nara.rg, nara.rg_name].filter(Boolean).join("｜");
-    const seriesDisplayText =
-      nara.series_code && nara.series_name && !nara.series_name.toUpperCase().startsWith(nara.series_code.toUpperCase())
-        ? `${nara.series_code}｜${nara.series_name}`
-        : nara.series_name || nara.series_code || "";
     const entryDisplayText = nara.entry && nara.former_entry
       ? `${nara.entry}（舊 ${nara.former_entry}）`
       : nara.entry || (nara.former_entry ? `舊 ${nara.former_entry}` : "");
@@ -919,11 +1020,18 @@
       <div class="card">
         <div class="card-head">
           <div class="nara-head-left">
-            <span>NARA 著錄與調卷</span>
-            <span class="nara-status-badge ${statusMeta.cls}">${statusMeta.label}</span>
+            <span>NARA 館藏編號</span>
+            <button id="toggleNaraStatusLegendBtn" class="nara-status-dot-btn${legendOpen ? " is-open" : ""}" type="button"
+              aria-expanded="${legendOpen ? "true" : "false"}" aria-controls="naraStatusLegend"
+              title="${esc(statusTip)}" aria-label="${esc(statusTip)}">
+              <span class="nara-status-dot ${statusMeta.cls}" aria-hidden="true"></span>
+            </button>
           </div>
           <button id="toggleNaraEditBtn" class="icon-dots-btn${editingNara ? " active" : ""}" type="button"
-            aria-label="${editingNara ? "取消編輯NARA著錄" : "編輯NARA著錄與調卷"}">${editingNara ? "取消" : "⋯"}</button>
+            aria-label="${editingNara ? "取消編輯 NARA 館藏編號" : "編輯 NARA 館藏編號"}">${editingNara ? "取消" : "⋯"}</button>
+        </div>
+        <div id="naraStatusLegend" class="nara-status-legend"${legendOpen ? "" : " hidden"}>
+          ${statusLegendHtml}
         </div>
         ${
           editingNara
@@ -938,10 +1046,10 @@
                      </select>
                    </div>
                    <div class="nara-edit-row">
-                     <label for="naraRgInput">1. 全宗 RG</label>
+                     <label for="naraRgInput">全宗/收藏集</label>
                      <div class="nara-edit-pair">
                        <input id="naraRgInput" class="nara-edit-input" type="text" value="${esc(nara.rg || "")}" placeholder="RG 59" list="naraRgHints" />
-                       <input id="naraRgNameInput" class="nara-edit-input" type="text" value="${esc(nara.rg_name || "")}" placeholder="全宗名稱" />
+                       <input id="naraRgNameInput" class="nara-edit-input" type="text" value="${esc(nara.rg_name || "")}" placeholder="全宗/收藏集名稱" />
                      </div>
                      <datalist id="naraRgHints">
                        <option value="RG 59"></option>
@@ -960,7 +1068,7 @@
                  <div class="nara-edit-section">
                    <div class="nara-group-title is-catalog">官方目錄（Catalog）</div>
                    <div class="nara-edit-row">
-                     <label for="naraSeriesNaidInput">2. Series</label>
+                     <label for="naraSeriesNaidInput">Series</label>
                      <div class="nara-edit-pair">
                        <input id="naraSeriesNaidInput" class="nara-edit-input" type="text" value="${esc(nara.series_naid || "")}" placeholder="Series NAID" />
                        <input id="naraSeriesCodeInput" class="nara-edit-input" type="text" value="${esc(nara.series_code || "")}" placeholder="代碼 (如 CTSF)" />
@@ -971,14 +1079,14 @@
                      <input id="naraSeriesNameInput" class="nara-edit-input" type="text" value="${esc(nara.series_name || "")}" placeholder="系列正式名稱" />
                    </div>
                    <div class="nara-edit-row">
-                     <label for="naraFuNaidInput">3. File Unit</label>
+                     <label for="naraFuNaidInput">File Unit</label>
                      <div class="nara-edit-pair">
                        <input id="naraFuNaidInput" class="nara-edit-input" type="text" value="${esc(nara.file_unit_naid || "")}" placeholder="案卷 NAID" />
                        <input id="naraFuTitleInput" class="nara-edit-input" type="text" value="${esc(nara.file_unit_title || "")}" placeholder="案卷題名（未建目留空）" />
                      </div>
                    </div>
                    <div class="nara-edit-row">
-                     <label for="naraItemNaidInput">4. Item</label>
+                     <label for="naraItemNaidInput">Item</label>
                      <div class="nara-edit-pair">
                        <input id="naraItemNaidInput" class="nara-edit-input" type="text" value="${esc(nara.item_naid || "")}" placeholder="單件 NAID" />
                        <input id="naraItemTitleInput" class="nara-edit-input" type="text" value="${esc(nara.item_title || "")}" placeholder="單件題名（未建目留空）" />
@@ -989,22 +1097,22 @@
                  <div class="nara-edit-section">
                    <div class="nara-group-title is-hms">實體調卷（HMS／原件）</div>
                    <div class="nara-edit-row">
-                     <label for="naraEntryInput">5. Entry</label>
+                     <label for="naraEntryInput">Entry</label>
                      <div class="nara-edit-pair">
                        <input id="naraEntryInput" class="nara-edit-input" type="text" value="${esc(nara.entry || "")}" placeholder="現行 (UD 409)" />
                        <input id="naraFormerEntryInput" class="nara-edit-input" type="text" value="${esc(nara.former_entry || "")}" placeholder="舊號 (如 UD 3257A)" />
                      </div>
                    </div>
                    <div class="nara-edit-row">
-                     <label for="naraBoxInput">6. Box</label>
+                     <label for="naraBoxInput">Box</label>
                      <input id="naraBoxInput" class="nara-edit-input" type="text" value="${esc(nara.box || "")}" placeholder="箱號（例：231 或 15 [Old Box 5]）" />
                    </div>
                    <div class="nara-edit-row">
-                     <label for="naraFolderInput">7. Folder</label>
+                     <label for="naraFolderInput">Folder</label>
                      <input id="naraFolderInput" class="nara-edit-input" type="text" value="${esc(nara.folder_title || "")}" placeholder="實體資料夾原題／夾號" />
                    </div>
                    <div class="nara-edit-row">
-                     <label for="naraFileNoInput">8. 原檔號</label>
+                     <label for="naraFileNoInput">原檔號</label>
                      <div class="nara-edit-pair">
                        <input id="naraDocDateInput" class="nara-edit-input" type="text" value="${esc(nara.doc_date || "")}" placeholder="日期" />
                        <input id="naraFileNoInput" class="nara-edit-input" type="text" value="${esc(nara.agency_file_no || "")}" placeholder="原機關檔號" />
@@ -1026,24 +1134,18 @@
                </form>`
             : `<div id="docNaraGrid" class="nara-grid-stack">
                  <div class="nara-group">
-                   <div class="nara-grid-row">
-                     <span class="nara-grid-label is-rg">1. 全宗 RG</span>
-                     <div class="nara-grid-val">${fmtCatalogCell(nara.record_group_naid, rgDisplayText)}</div>
-                   </div>
+                   ${fmtCodedCatalogRow("全宗/收藏集", "is-rg", nara.record_group_naid, nara.rg, nara.rg_name)}
                  </div>
 
                  <div class="nara-group">
                    <div class="nara-group-title is-catalog">官方目錄（Catalog）</div>
+                   ${fmtCodedCatalogRow("Series", "", nara.series_naid, nara.series_code, nara.series_name)}
                    <div class="nara-grid-row">
-                     <span class="nara-grid-label">2. Series</span>
-                     <div class="nara-grid-val">${fmtCatalogCell(nara.series_naid, seriesDisplayText)}</div>
-                   </div>
-                   <div class="nara-grid-row">
-                     <span class="nara-grid-label">3. File Unit</span>
+                     <span class="nara-grid-label">File Unit</span>
                      <div class="nara-grid-val">${fmtCatalogCell(nara.file_unit_naid, nara.file_unit_title)}</div>
                    </div>
                    <div class="nara-grid-row">
-                     <span class="nara-grid-label">4. Item</span>
+                     <span class="nara-grid-label">Item</span>
                      <div class="nara-grid-val">${fmtCatalogCell(nara.item_naid, nara.item_title)}</div>
                    </div>
                  </div>
@@ -1051,19 +1153,19 @@
                  <div class="nara-group">
                    <div class="nara-group-title is-hms">實體調卷（HMS／原件）</div>
                    <div class="nara-grid-row">
-                     <span class="nara-grid-label">5. Entry</span>
+                     <span class="nara-grid-label">Entry</span>
                      <div class="nara-grid-val">${fmtPlainCell(entryDisplayText)}</div>
                    </div>
                    <div class="nara-grid-row">
-                     <span class="nara-grid-label">6. Box</span>
+                     <span class="nara-grid-label">Box</span>
                      <div class="nara-grid-val">${fmtPlainCell(boxDisplayText)}</div>
                    </div>
                    <div class="nara-grid-row">
-                     <span class="nara-grid-label">7. Folder</span>
+                     <span class="nara-grid-label">Folder</span>
                      <div class="nara-grid-val">${fmtPlainCell(nara.folder_title)}</div>
                    </div>
                    <div class="nara-grid-row">
-                     <span class="nara-grid-label">8. 公文原件</span>
+                     <span class="nara-grid-label">公文原件</span>
                      <div class="nara-grid-val">${fmtPlainCell(docOrigDisplay)}</div>
                    </div>
                  </div>
@@ -1163,6 +1265,17 @@
         }
       </div>
     `;
+
+    const toggleLegendBtn = document.getElementById("toggleNaraStatusLegendBtn");
+    const statusLegendEl = document.getElementById("naraStatusLegend");
+    if (toggleLegendBtn && statusLegendEl) {
+      toggleLegendBtn.onclick = () => {
+        state.naraStatusLegendOpen = !state.naraStatusLegendOpen;
+        statusLegendEl.hidden = !state.naraStatusLegendOpen;
+        toggleLegendBtn.classList.toggle("is-open", state.naraStatusLegendOpen);
+        toggleLegendBtn.setAttribute("aria-expanded", state.naraStatusLegendOpen ? "true" : "false");
+      };
+    }
 
     document.getElementById("toggleNaraEditBtn").onclick = () => {
       state.naraTagEditMode = !state.naraTagEditMode;
@@ -1410,10 +1523,23 @@
     await loadCurrentPage();
   };
 
-  els.viewModeBtn.onclick = () => {
-    state.viewMode = state.viewMode === "single" ? "side" : "single";
-    renderStage();
-  };
+  if (els.viewSingleBtn) {
+    els.viewSingleBtn.onclick = () => {
+      if (state.viewMode !== "single") {
+        state.viewMode = "single";
+        renderStage();
+      }
+    };
+  }
+
+  if (els.viewSideBtn) {
+    els.viewSideBtn.onclick = () => {
+      if (state.viewMode !== "side") {
+        state.viewMode = "side";
+        renderStage();
+      }
+    };
+  }
 
   els.overlayModeBtn.onclick = () => {
     state.overlayMode = state.overlayMode === "zh" ? "orig" : "zh";

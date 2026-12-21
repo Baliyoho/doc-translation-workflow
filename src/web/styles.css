@@ -346,6 +346,44 @@ body.resizing-y * {
   border-color: rgba(255, 255, 255, 0.35);
 }
 
+.nara-tag-item.has-sub {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.nara-tag-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.nara-tag-code {
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.nara-tag-sub {
+  padding-left: 0;
+  padding-right: 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #94a3b8;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.nara-tag-item.active .nara-tag-code {
+  color: #fff;
+}
+
+.nara-tag-item.active .nara-tag-sub {
+  color: #dbeafe;
+}
+
 .folder-tag-branch {
   color: #64748b;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -666,6 +704,35 @@ mark {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.view-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px;
+}
+
+.view-mode-switch .icon-btn {
+  width: 26px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+}
+
+.view-mode-switch .icon-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.view-mode-switch .icon-btn.active {
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.5);
+  background: rgba(59, 130, 246, 0.18);
 }
 
 .zoom-controls {
@@ -1182,33 +1249,111 @@ textarea.editor:focus {
   min-width: 0;
 }
 
-.nara-status-badge {
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 1px 6px;
+.nara-status-dot-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: 999px;
-  border: 1px solid #363e4f;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.nara-status-dot-btn:hover,
+.nara-status-dot-btn.is-open {
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.nara-status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #64748b;
+  box-shadow: 0 0 0 2px rgba(148, 163, 184, 0.2);
+}
+
+.nara-status-dot.is-verified {
+  background: #34d399;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+}
+
+.nara-status-dot.is-inferred {
+  background: #fbbf24;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25);
+}
+
+.nara-status-dot.is-manual {
+  background: #60a5fa;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+}
+
+.nara-status-legend {
+  margin: 6px 0 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #0e1118;
+  border: 1px solid #2b3345;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.nara-status-legend[hidden] {
+  display: none;
+}
+
+.nara-status-legend-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 3px 5px;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.nara-status-legend-row .nara-status-dot {
+  margin-top: 4px;
+}
+
+.nara-status-legend-row.is-current {
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.nara-status-legend-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.nara-status-legend-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.nara-status-current-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 999px;
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.nara-status-legend-desc {
   color: var(--muted);
-  background: rgba(148, 163, 184, 0.1);
-  white-space: nowrap;
-}
-
-.nara-status-badge.is-verified {
-  color: #6ee7b7;
-  border-color: rgba(16, 185, 129, 0.45);
-  background: rgba(16, 185, 129, 0.14);
-}
-
-.nara-status-badge.is-inferred {
-  color: #fcd34d;
-  border-color: rgba(245, 158, 11, 0.45);
-  background: rgba(245, 158, 11, 0.14);
-}
-
-.nara-status-badge.is-manual {
-  color: #93c5fd;
-  border-color: rgba(59, 130, 246, 0.45);
-  background: rgba(59, 130, 246, 0.14);
 }
 
 .nara-grid-stack {
@@ -1269,6 +1414,37 @@ textarea.editor:focus {
 
 .nara-grid-val {
   color: var(--text);
+  word-break: break-word;
+}
+
+.nara-val-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.nara-val-code {
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.nara-val-sub {
+  margin-top: 2px;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.nara-grid-row.has-fullrow {
+  row-gap: 3px;
+}
+
+.nara-val-sub.is-fullrow {
+  grid-column: 1 / -1;
+  margin-top: 0;
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.45;
   word-break: break-word;
 }
 
