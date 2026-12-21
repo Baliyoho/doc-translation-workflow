@@ -2,7 +2,7 @@
 
 將英文歷史檔案經由 OCR、中文翻譯並透過圖形介面閱讀，同時建立標準化的流水線設計、成品格式與儲存方式。
 
-> 最後更新：2026-12-20（釐清底稿回填與資料庫還原範圍）
+> 最後更新：2026-12-21（補齊 R4 專案驗證說明）
 
 ## 為什麼做
 
@@ -65,13 +65,17 @@ python3 -X utf8 src/archive_cli.py --data-root ../archive show D0001 --json
 
 ## 開發與驗證
 
-執行 R1d 與 R3 自動化測試（需 Pillow，不依賴本機資料包、不呼叫任何付費 API）：
+執行一鍵專案驗證（含 R1d／R2 離線／R3／NARA 自動化測試、前端 JS 語法檢查、Python 語法編譯、CLI 進入點、`glossary_seed.json` 結構與 `.gitignore` 防護；不依賴本機資料包、不呼叫付費 API）：
+
+```bash
+python3 -X utf8 tools/verify_state.py
+```
+
+若本機已啟動閱讀器伺服器，可加上 `PROJECT_BASE_URL=http://127.0.0.1:8765` 一併驗證 `/api/health`。也可單獨執行單元測試：
 
 ```bash
 python3 -X utf8 -m unittest discover -s tests -v
 ```
-
-完整專案驗證項目（`tools/verify_state.py`）將於 R4 補齊。
 
 ## 協作方式
 

@@ -1,6 +1,6 @@
 # 路線圖 / Roadmap — 文檔翻譯工作流 往哪走
 
-> 最後更新：2026-12-20（R1d 基礎完成，分列互通規格與遠期開發）
+> 最後更新：2026-12-21（R4 專案驗證補齊）
 
 <!-- 檔頭開始 source: src/kit v2026-12-18.2 — 到下方的結束標記為止由範本管理；專案只改標記外，要改內容回範本改再同步 -->
 > **本檔回答**：這個專案往哪走、每個項目做到哪。放什麼、怎麼寫、誰能改，見 [文件指南的 `docs/roadmap.md` 一節](doc-guide.md#docsroadmapmd)。
@@ -27,7 +27,7 @@
 | R1d | [資料可攜性](workflow-design.md) 基礎、來源追溯、版本升級與重匯保護，定案第二層交換及合併規格 | 通過（2026-12-20，見 `tests/test_portability.py`） | R1b、R3 | P1 | 🤝 |
 | R2 | 實作英文歷史檔案 OCR 與中文翻譯流水線（含 Batch API、斷點續跑、XY-cut 排序校正、`glossary`、可調整標籤來源欄位與 `docs_md/` 衍生匯出；暫不執行全量） | 未達成 | R1d | P2 | 🤝 |
 | R3 | 實作薄後端、瀏覽器動態疊層輕量殼（點擊切換／並排對照、標籤瀏覽與編輯、中英文全文檢索）及 Agent 查詢 CLI | 通過（2026-12-19，見 `src/server.py`、`src/web/`、`src/archive_cli.py`、`src/export_md.py`、`src/import_raw_runs.py` 與 `tests/test_r3_viewer_cli.py`） | R1a | P2 | 🤖 |
-| R4 | 補齊 `tools/verify_state.py` 專案驗證項目 | 未達成 | R2 | P2 | 🤖 |
+| R4 | 補齊 `tools/verify_state.py` 專案驗證項目 | 通過（2026-12-21，見 `tools/verify_state.py`：含 `unittest`、`node --check`、Python 語法編譯、CLI `--help`、`glossary_seed.json`、`.gitignore` 防護與選用 `PROJECT_BASE_URL` 健康檢查） | R2 | P2 | 🤖 |
 
 ## 遠期開發（第三層）
 

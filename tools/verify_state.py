@@ -31,22 +31,66 @@ import sys
 import urllib.error
 import urllib.request
 
-# ── 專案設定（部署後填這裡）──────────────────────────────────
-BASE = os.environ.get('PROJECT_BASE_URL', '')   # 例：https://example.com
-SECRET_FILE = '.env'                            # 憑證來源檔
-SECRET_KEY = 'API_KEY'                          # 檔內的變數名
+# ── 專案設定（依本專案驗證需求維護）──────────────────────────
+BASE = os.environ.get('PROJECT_BASE_URL', '').strip()   # 選用：設了才加驗執行中的閱讀器 /api/health
+SECRET_FILE = '.env'                                    # 憑證來源檔
+SECRET_KEY = 'GEMINI_API_KEY'                           # 檔內的變數名（僅供 mask 遮罩用）
 
 # (顯示名稱, 相對路徑或完整 URL, 是否需要憑證[, 預期])
-# 第 4 個元素可省；省略＝只要 HTTP 2xx 就算 PASS。填 int＝必須正好是這個狀態碼
-# （例如 401，用來驗「保護真的生效」）；填 str＝這段字必須出現在回應裡。
-# **只把「有回應」當成正常是不夠的**：200 配一個空的錯誤頁照樣會 PASS，所以會
-# 影響交接判斷的那幾項請填 expect。
+# 僅在有設定 PROJECT_BASE_URL 時啟用，避免離線環境出現無意義 SKIP。
 HTTP_CHECKS = [
-    # ('health', '/api/health', False, 'ok'),
-]
+    ('health', '/api/health', False, '"ok"'),
+] if BASE else []
+
+_CHECK_GLOSSARY = """\
+import json, pathlib
+p = pathlib.Path('src/glossary_seed.json')
+rows = json.loads(p.read_text(encoding='utf-8'))
+assert isinstance(rows, list) and len(rows) > 0, 'glossary must be non-empty list'
+seen = set()
+for i, r in enumerate(rows):
+    en = str(r.get('term_en', '')).strip()
+    zh = str(r.get('term_zh', '')).strip()
+    assert en and zh, f'row {i} missing term_en/term_zh'
+    k = en.lower()
+    assert k not in seen, f'duplicate term_en: {en}'
+    seen.add(k)
+print(f'{len(rows)} terms ok')
+"""
+
+_CHECK_GITIGNORE = """\
+import pathlib
+lines = {
+    l.strip()
+    for l in pathlib.Path('.gitignore').read_text(encoding='utf-8').splitlines()
+    if l.strip() and not l.strip().startswith('#')
+}
+req = {'.env', 'source/', 'test_samples/', 'pilot_data/', 'data/'}
+missing = sorted(req - lines)
+assert not missing, f'missing .gitignore rules: {missing}'
+print(f'{len(req)} required ignore rules ok')
+"""
+
+_CHECK_CLI_HELP = """\
+import subprocess, sys
+scripts = ['src/run_pipeline.py', 'src/archive_cli.py', 'src/server.py']
+for s in scripts:
+    p = subprocess.run(
+        [sys.executable, '-X', 'utf8', s, '--help'],
+        capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
+    )
+    assert p.returncode == 0, f'{s} --help rc={p.returncode}: {p.stderr[:120]}'
+print(f'{len(scripts)} cli entrypoints ok')
+"""
+
 # (顯示名稱, 命令 list)
 CMD_CHECKS = [
-    # ('containers', ['docker', 'ps', '--format', '{{ .Names }}']),
+    ('unittest', [sys.executable, '-X', 'utf8', '-m', 'unittest', 'discover', '-s', 'tests']),
+    ('web_js_syntax', ['node', '--check', 'src/web/app.js']),
+    ('py_compile', [sys.executable, '-X', 'utf8', '-m', 'compileall', '-q', 'src', 'tests', 'tools']),
+    ('cli_help', [sys.executable, '-X', 'utf8', '-c', _CHECK_CLI_HELP]),
+    ('glossary_seed', [sys.executable, '-X', 'utf8', '-c', _CHECK_GLOSSARY]),
+    ('gitignore_safety', [sys.executable, '-X', 'utf8', '-c', _CHECK_GITIGNORE]),
 ]
 # ── 專案設定結束 ──────────────────────────────────────────────
 
@@ -119,13 +163,28 @@ def http(name, path, key, expect=None):
 
 def cmd(name, argv):
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=120,
+        )
         # 先遮罩完整字串，再做換行整理與截斷，否則憑證跨摘要邊界會洩出前綴。
-        out = ' | '.join(l.strip() for l in mask(p.stdout).strip().split('\n') if l.strip())
-        tail = out[:300] or mask(p.stderr).strip()[:200]
+        out_lines = [l.strip() for l in mask(p.stdout).strip().splitlines() if l.strip()]
+        err_lines = [l.strip() for l in mask(p.stderr).strip().splitlines() if l.strip()]
+        if name == 'unittest' and err_lines:
+            # unittest 將 "Ran N tests ... OK" 輸出於 stderr，優先保留尾端摘要
+            summary = [l for l in err_lines if not set(l) <= {'-', '.'}]
+            tail = ' | '.join(summary[-2:])[:240]
+        else:
+            out = ' | '.join(out_lines)
+            err = ' | '.join(err_lines)
+            tail = out[:300] or err[:200]
         # 非零退出碼**不得被吞掉**：舊版只印 `=rc7` 然後回 0（2026-11-02 改）。
         status = 'PASS' if p.returncode == 0 else 'FAIL'
-        say(f'{name}={status} rc{p.returncode} {tail}')
+        say(f'{name}={status} rc{p.returncode} {tail}'.rstrip())
         return status
     except FileNotFoundError:
         say(f'{name}=SKIP（本機沒有 {argv[0]}）')
