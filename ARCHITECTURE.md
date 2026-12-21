@@ -1,6 +1,6 @@
 # ARCHITECTURE — 文檔翻譯工作流 由什麼組成
 
-> 最後更新：2026-12-20（新增 NARA 雙軌層級互動圖索引）
+> 最後更新：2026-12-21（補齊 R2 正式分批流水線模組與離線測試索引）
 
 本檔是找東西的起點：這個專案由什麼組成、東西放哪、要找什麼看哪份、哪一份是權威版。規則在 [AGENTS.md](AGENTS.md)，現在做到哪在 [HANDOFF.md](HANDOFF.md)，兩者都不在這裡重述。
 
@@ -96,6 +96,12 @@
 | `src/run_paddle_vl.py` | 本機 PaddleOCR-VL-1.8（`PP-DocLayoutV4` ＋ Apple MLX BF16）實測與離線備援腳本，含 Vision 並陳預覽 | `.venv_paddle/bin/python -X utf8 src/run_paddle_vl.py` | `.venv_paddle`（`paddleocr 3.8.0`、`mlx-vlm`） |
 | `src/run_gemini_batch_ocr.py` | Gemini Batch API（5 折）多模型抓框＋英文 OCR 實測、費用精算與 5 引擎並陳對照頁產生器 | `.venv_paddle/bin/python -X utf8 src/run_gemini_batch_ocr.py --submit --poll --wait --build-compare` | `google-genai`、`.env`（`GEMINI_API_KEY`） |
 | `src/run_gemini_batch_translate.py` | Gemini Batch API（5 折）整份文件跨頁上下文繁中翻譯實測與中文動態疊層並陳預覽頁產生器 | `.venv_paddle/bin/python -X utf8 src/run_gemini_batch_translate.py --submit --poll --wait --build-compare` | `google-genai`、`.env`、`src/glossary_seed.json` |
+| `src/reading_order.py` | 遞迴 XY-cut 多欄閱讀順序校正、座標正規化與完全重複區塊去重（補齊密集四欄頁跨欄跳序） | `from reading_order import sort_blocks_xy_cut` | Python 標準函式庫 |
+| `src/pipeline_prepare.py` | R2 階段一：全量方案 3-2 入庫 ＋ macOS Vision 自動轉正 ＋ 轉正 WebP 快取（斷點續跑、單頁錯誤隔離） | `python -X utf8 src/pipeline_prepare.py --media-root source --data-root data/nara_full` | `src/ingest.py`、`src/vision_ocr.swift`、Pillow |
+| `src/pipeline_batch_ocr.py` | R2 階段二：鎖定 `gemini-3.8-flash` 分批 OCR Batch 流水線（體積／3M Token 節流、斷點續跑、失敗頁重試、XY-cut 校正、`--dry-run` 費用預覽） | `python -X utf8 src/pipeline_batch_ocr.py --data-root data/nara_full --dry-run` | `src/reading_order.py`、`google-genai`（延遲載入） |
+| `src/pipeline_batch_translate.py` | R2 階段三：鎖定 `gemini-3.8-flash` 長文件自動切段翻譯 Batch 流水線（跨段唯讀脈絡、術語表合併注入、空白頁免 API、斷點續跑） | `python -X utf8 src/pipeline_batch_translate.py --data-root data/nara_full --dry-run` | `src/db.py`、`src/glossary_seed.json`、`google-genai`（延遲載入） |
+| `src/run_pipeline.py` | R2 正式標準流水線統一 CLI（`status`、`prepare`、`ocr`、`translate`、`import` 一鍵回填＋NARA 歸類＋`docs_md/` 同步） | `python -X utf8 src/run_pipeline.py status --data-root data/nara_full` | 上列 R2 模組、`src/import_raw_runs.py`、`src/nara_classify.py`、`src/export_md.py` |
+| `tests/test_r2_pipeline.py` | R2 正式流水線離線自動化測試（XY-cut 四欄／單欄／鍵值表、轉正續跑、OCR 分批解析與重試、長文件切段翻譯與回填同步） | `python -X utf8 -m unittest discover -s tests -p test_r2_pipeline.py -v` | Python 3.12+、Pillow |
 | `src/glossary_seed.json` | 冷戰台美史核心專有名詞對照種子表（機構、人名、報刊、公文戳記） | 由翻譯腳本載入或匯入 SQLite `glossary` 表 | 無 |
 
 ## 資料流
@@ -104,4 +110,4 @@
 
 ## 不在 Git 的東西
 
-`.env`、`.venv_paddle/`（本機 Python 3.12 PaddleOCR／MLX／`google-genai` 虛擬環境）、`source/`（原始歷史檔案，唯讀不動）、`test_samples/`（從 `source/` 複製的 74 頁測試樣本）、`pilot_data/`（本機實測產出的 SQLite、WebP 快取、各引擎原始 JSON 底稿與並陳預覽頁）——各機器保有自己的本地副本。Git 存的是 source 與文件，不是資料備份；換機器時這些不會跟著過去，所以 `HANDOFF.md` 的「本機能力」要寫明這台有哪些、缺哪些。
+`.env`、`.venv_paddle/`（本機 Python 3.12 PaddleOCR／MLX／`google-genai` 虛擬環境）、`source/`（原始歷史檔案，唯讀不動）、`test_samples/`（從 `source/` 複製的 74 頁測試樣本）、`pilot_data/`（本機實測產出的 SQLite、WebP 快取、各引擎原始 JSON 底稿與並陳預覽頁）、`data/`（全量正式流水線產出的 SQLite、WebP、`raw_runs/` 與 `docs_md/`）——各機器保有自己的本地副本。Git 存的是 source 與文件，不是資料備份；換機器時這些不會跟著過去，所以 `HANDOFF.md` 的「本機能力」要寫明這台有哪些、缺哪些。
