@@ -34,6 +34,7 @@ from pipeline_batch_ocr import (
     load_api_key,
     load_manifest,
     model_slug,
+    normalize_job_state,
     save_manifest,
 )
 
@@ -392,7 +393,7 @@ def active_in_flight_chunk_keys(manifest: dict[str, Any]) -> tuple[set[str], int
     active_jobs = 0
     enqueued_tokens = 0
     for b in manifest.get("batches") or []:
-        st = str(b.get("state") or "")
+        st = normalize_job_state(b.get("state"))
         if st not in TERMINAL_JOB_STATES and not b.get("downloaded"):
             active_jobs += 1
             enqueued_tokens += int(b.get("est_input_tokens") or 0)
@@ -713,12 +714,12 @@ def _refresh_and_download_translate_batches(
 
     for b in manifest.get("batches") or []:
         if b.get("downloaded"):
-            st = str(b.get("state") or "JOB_STATE_SUCCEEDED")
+            st = normalize_job_state(b.get("state") or "JOB_STATE_SUCCEEDED")
             state_summary[st] = state_summary.get(st, 0) + 1
             continue
 
         job = client.batches.get(name=b["job_name"])
-        st = str(job.state)
+        st = normalize_job_state(job.state)
         b["state"] = st
         b["last_checked_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
         state_summary[st] = state_summary.get(st, 0) + 1
@@ -926,7 +927,7 @@ def run_translate_pipeline(
                 "page_count": bplan["page_count"],
                 "chunk_keys": [c["chunk_key"] for c in bplan["chunks"]],
                 "est_input_tokens": need_tok,
-                "state": str(job.state),
+                "state": normalize_job_state(job.state),
                 "submitted_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "downloaded": False,
             }

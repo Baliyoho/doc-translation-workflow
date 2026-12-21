@@ -342,6 +342,40 @@ class TestR2PipelineOffline(unittest.TestCase):
                     ["繁中譯文：Left col paragraph by K. Y. Yin.", "繁中譯文：Right col paragraph about CUSA."],
                 )
 
+    def test_normalize_job_state_handles_enum_prefix(self) -> None:
+        from enum import Enum
+        from pipeline_batch_ocr import active_in_flight_page_ids, normalize_job_state
+        from pipeline_batch_translate import active_in_flight_chunk_keys
+
+        class FakeState(Enum):
+            JOB_STATE_SUCCEEDED = "JOB_STATE_SUCCEEDED"
+            JOB_STATE_PENDING = "JOB_STATE_PENDING"
+
+        self.assertEqual(normalize_job_state("JobState.JOB_STATE_SUCCEEDED"), "JOB_STATE_SUCCEEDED")
+        self.assertEqual(normalize_job_state("JOB_STATE_FAILED"), "JOB_STATE_FAILED")
+        self.assertEqual(normalize_job_state(FakeState.JOB_STATE_SUCCEEDED), "JOB_STATE_SUCCEEDED")
+        self.assertEqual(normalize_job_state(FakeState.JOB_STATE_PENDING), "JOB_STATE_PENDING")
+
+        ocr_manifest = {
+            "batches": [
+                {"state": "JobState.JOB_STATE_SUCCEEDED", "downloaded": False, "page_ids": [1, 2]},
+                {"state": "JobState.JOB_STATE_RUNNING", "downloaded": False, "page_ids": [3]},
+            ]
+        }
+        in_flight, active, _ = active_in_flight_page_ids(ocr_manifest)
+        self.assertEqual(in_flight, {3})
+        self.assertEqual(active, 1)
+
+        trans_manifest = {
+            "batches": [
+                {"state": "JobState.JOB_STATE_SUCCEEDED", "downloaded": False, "chunk_keys": ["doc_1_p1"]},
+                {"state": "JobState.JOB_STATE_PENDING", "downloaded": False, "chunk_keys": ["doc_2_p1"]},
+            ]
+        }
+        t_in_flight, t_active, _ = active_in_flight_chunk_keys(trans_manifest)
+        self.assertEqual(t_in_flight, {"doc_2_p1"})
+        self.assertEqual(t_active, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

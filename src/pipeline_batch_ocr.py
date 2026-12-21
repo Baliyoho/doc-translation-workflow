@@ -51,6 +51,17 @@ TERMINAL_JOB_STATES = {
     "JOB_STATE_EXPIRED",
 }
 
+
+def normalize_job_state(state: Any) -> str:
+    """將 google-genai JobState enum 或字串正規化為 `JOB_STATE_*`（去除 `JobState.` 前綴）。"""
+    if state is None:
+        return ""
+    val = getattr(state, "value", None)
+    s = str(val if isinstance(val, str) and val else state).strip()
+    if "." in s:
+        s = s.rsplit(".", 1)[-1]
+    return s
+
 OCR_PROMPT = """You are a precise historical document layout parser and verbatim OCR engine for 1910s-1960s archival scans (typewritten diplomatic dispatches, memos, statistical tables, reports, handwritten notes, and stamps).
 
 Task:
@@ -200,7 +211,7 @@ def active_in_flight_page_ids(manifest: dict[str, Any]) -> tuple[set[int], int, 
     active_jobs = 0
     enqueued_tokens = 0
     for b in manifest.get("batches") or []:
-        st = str(b.get("state") or "")
+        st = normalize_job_state(b.get("state"))
         if st not in TERMINAL_JOB_STATES and not b.get("downloaded"):
             active_jobs += 1
             enqueued_tokens += int(b.get("est_input_tokens") or len(b.get("page_ids") or []) * EST_OCR_INPUT_TOKENS_PER_PAGE)
@@ -537,12 +548,12 @@ def _refresh_and_download_batches(
 
     for b in manifest.get("batches") or []:
         if b.get("downloaded"):
-            st = str(b.get("state") or "JOB_STATE_SUCCEEDED")
+            st = normalize_job_state(b.get("state") or "JOB_STATE_SUCCEEDED")
             state_summary[st] = state_summary.get(st, 0) + 1
             continue
 
         job = client.batches.get(name=b["job_name"])
-        st = str(job.state)
+        st = normalize_job_state(job.state)
         b["state"] = st
         b["last_checked_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
         state_summary[st] = state_summary.get(st, 0) + 1
@@ -733,7 +744,7 @@ def run_ocr_pipeline(
                 "page_ids": [int(p["id"]) for p in bplan["pages"]],
                 "jsonl_mb": actual_mb,
                 "est_input_tokens": need_tok,
-                "state": str(job.state),
+                "state": normalize_job_state(job.state),
                 "submitted_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "downloaded": False,
             }
