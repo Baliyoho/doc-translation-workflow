@@ -110,7 +110,7 @@ PLACEHOLDER_GLOBS = ('*.md', '*.py', '*.sh', '*.json', '.gitignore', '.gitattrib
 # 豁免路徑。專案若真的有檔案會用到上面那些名字當樣板變數，把該檔或該目錄加進來。
 PLACEHOLDER_OK_PATHS = ()
 # 已推送、改了歷史紀錄舊筆、又不能改寫歷史的 commit（完整 hash）。每加一筆都要在 docs/history.md 記原因。
-HISTORY_EDIT_OK = ()
+HISTORY_EDIT_OK = ('8da7c732cee2c24b067bb50f5e17202adf640b66',)
 # ── 專案設定結束 ──────────────────────────────────────────────
 # 以上依專案調整，以下與權威版一致。`tools/sync_project.py` 升級本檔時，會把上面這一段
 # 原樣留下、只換掉其餘部分——沒有這個標記它就得用啟發式猜邊界，而猜錯就是把專案自己的
