@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -18,7 +20,9 @@ import re
 import secrets
 import sys
 import threading
+import time
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
@@ -64,6 +68,8 @@ class AppContext:
         self.read_only = bool(read_only)
         self.auth_pass = (auth_pass or "").strip() or None
         self.auth_user = ((auth_user or "").strip() or "reader") if self.auth_pass else None
+        self.session_secret = secrets.token_bytes(32)
+        self.session_ttl_sec = 7 * 86400
         if storage is not None:
             self.storage = storage
         else:
@@ -73,6 +79,32 @@ class AppContext:
                 self.storage = PrefixUrlMediaStorage(cache_url, media_url)
             else:
                 self.storage = LocalMediaStorage(self.data_root, media_root=media_root)
+
+    def verify_credentials(self, user: str, pwd: str) -> bool:
+        if not self.auth_pass:
+            return True
+        return secrets.compare_digest(user, self.auth_user or "") and secrets.compare_digest(pwd, self.auth_pass)
+
+    def issue_session_token(self, user: str) -> str:
+        exp = int(time.time()) + self.session_ttl_sec
+        payload = f"{user}|{exp}"
+        sig = hmac.new(self.session_secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return base64.urlsafe_b64encode(f"{payload}|{sig}".encode("utf-8")).decode("ascii")
+
+    def verify_session_token(self, token: str) -> bool:
+        if not self.auth_pass or not token:
+            return False
+        try:
+            raw = base64.urlsafe_b64decode(token.encode("ascii")).decode("utf-8")
+            user, exp_s, sig = raw.rsplit("|", 2)
+            if int(exp_s) < int(time.time()):
+                return False
+            if not secrets.compare_digest(user, self.auth_user or ""):
+                return False
+            expected = hmac.new(self.session_secret, f"{user}|{exp_s}".encode("utf-8"), hashlib.sha256).hexdigest()
+            return hmac.compare_digest(sig, expected)
+        except Exception:
+            return False
 
     def db(self):
         conn = connect(self.db_path)
@@ -99,7 +131,57 @@ def make_handler(ctx: AppContext):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Robots-Tag", "noindex, nofollow")
 
-        def _check_auth(self) -> bool:
+        def _send_html(self, html_text: str, status: int = 200, extra_headers: list[tuple[str, str]] | None = None) -> None:
+            body = html_text.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self._send_security_headers()
+            for k, v in (extra_headers or []):
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _render_login_page(self, error_msg: str = "") -> str:
+            err_html = f'<div class="err">{error_msg}</div>' if error_msg else ""
+            ro_badge = '<span class="badge">唯讀瀏覽模式</span>' if ctx.read_only else ""
+            return f"""<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登入 — NARA 檔案雙語閱讀器</title>
+<style>
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f1218; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif; }}
+  .card {{ width: min(380px, 92vw); background: #171b24; border: 1px solid #2a3140; border-radius: 12px; padding: 28px 24px; box-shadow: 0 18px 40px rgba(0,0,0,.45); }}
+  h1 {{ margin: 0 0 6px; font-size: 19px; color: #f8fafc; }}
+  .sub {{ font-size: 12.5px; color: #94a3b8; margin-bottom: 18px; display: flex; align-items: center; gap: 8px; }}
+  .badge {{ font-size: 11px; padding: 2px 7px; border-radius: 999px; background: rgba(59,130,246,.16); color: #93c5fd; border: 1px solid rgba(59,130,246,.35); }}
+  label {{ display: block; font-size: 12.5px; color: #cbd5e1; margin: 12px 0 5px; }}
+  input {{ width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f1218; color: #f8fafc; font-size: 14px; }}
+  input:focus {{ outline: none; border-color: #3b82f6; }}
+  button {{ width: 100%; margin-top: 18px; padding: 10px 14px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }}
+  button:hover {{ background: #1d4ed8; }}
+  .err {{ margin: 10px 0 4px; padding: 8px 10px; border-radius: 8px; background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.4); color: #fca5a5; font-size: 12.5px; }}
+</style>
+</head>
+<body>
+  <form class="card" method="POST" action="/login">
+    <h1>NARA 檔案雙語閱讀器</h1>
+    <div class="sub">請輸入帳號密碼以瀏覽檔案 {ro_badge}</div>
+    {err_html}
+    <label for="u">帳號</label>
+    <input id="u" name="username" type="text" autocomplete="username" required autofocus>
+    <label for="p">密碼</label>
+    <input id="p" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">登入</button>
+  </form>
+</body>
+</html>"""
+
+        def _is_authenticated(self) -> bool:
             if not ctx.auth_pass:
                 return True
             auth = self.headers.get("Authorization", "")
@@ -108,10 +190,32 @@ def make_handler(ctx: AppContext):
                     raw = base64.b64decode(auth[6:].strip()).decode("utf-8")
                     if ":" in raw:
                         user, pwd = raw.split(":", 1)
-                        if secrets.compare_digest(user, ctx.auth_user or "") and secrets.compare_digest(pwd, ctx.auth_pass):
+                        if ctx.verify_credentials(user, pwd):
                             return True
                 except Exception:
                     pass
+            cookie_hdr = self.headers.get("Cookie", "")
+            if cookie_hdr:
+                jar = SimpleCookie()
+                try:
+                    jar.load(cookie_hdr)
+                    m = jar.get("dtw_session")
+                    if m is not None and ctx.verify_session_token(m.value):
+                        return True
+                except Exception:
+                    pass
+            return False
+
+        def _check_auth(self, *, allow_html_redirect: bool = False) -> bool:
+            if self._is_authenticated():
+                return True
+            if allow_html_redirect:
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", "/login")
+                self.send_header("Cache-Control", "no-store")
+                self._send_security_headers()
+                self.end_headers()
+                return False
             body = json.dumps({"error": "需要登入驗證"}, ensure_ascii=False).encode("utf-8")
             self.send_response(HTTPStatus.UNAUTHORIZED)
             self.send_header("WWW-Authenticate", 'Basic realm="NARA Archive Reader", charset="UTF-8"')
@@ -188,11 +292,30 @@ def make_handler(ctx: AppContext):
             self._send_error_json(404, "無法解析媒體路徑")
 
         def do_GET(self) -> None:
-            if not self._check_auth():
-                return
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
+
+            if path == "/login":
+                if not ctx.auth_pass or self._is_authenticated():
+                    self.send_response(HTTPStatus.FOUND)
+                    self.send_header("Location", "/")
+                    self._send_security_headers()
+                    self.end_headers()
+                    return
+                self._send_html(self._render_login_page())
+                return
+
+            if path == "/logout":
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", "/login" if ctx.auth_pass else "/")
+                self.send_header("Set-Cookie", "dtw_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+                self._send_security_headers()
+                self.end_headers()
+                return
+
+            if not self._check_auth(allow_html_redirect=not path.startswith("/api/")):
+                return
 
             try:
                 if path == "/" or path == "/index.html":
@@ -572,12 +695,35 @@ def make_handler(ctx: AppContext):
                 self._send_error_json(500, str(exc))
 
         def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+
+            if path == "/login" and ctx.auth_pass:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                raw = self.rfile.read(min(length, 8192)).decode("utf-8", errors="replace") if length > 0 else ""
+                form = parse_qs(raw)
+                user = (form.get("username", [""])[0] or "").strip()
+                pwd = form.get("password", [""])[0] or ""
+                if ctx.verify_credentials(user, pwd):
+                    tok = ctx.issue_session_token(user)
+                    is_https = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+                    cookie = f"dtw_session={tok}; Path=/; Max-Age={ctx.session_ttl_sec}; HttpOnly; SameSite=Lax"
+                    if is_https:
+                        cookie += "; Secure"
+                    self.send_response(HTTPStatus.FOUND)
+                    self.send_header("Location", "/")
+                    self.send_header("Set-Cookie", cookie)
+                    self.send_header("Cache-Control", "no-store")
+                    self._send_security_headers()
+                    self.end_headers()
+                    return
+                self._send_html(self._render_login_page("帳號或密碼錯誤，請再試一次。"), status=401)
+                return
+
             if not self._check_auth():
                 return
             if self._reject_if_read_only():
                 return
-            parsed = urlparse(self.path)
-            path = parsed.path
 
             try:
                 body = self._read_json_body()

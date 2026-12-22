@@ -10,7 +10,9 @@ import tempfile
 import threading
 import unittest
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.parse import urlencode
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
+import http.cookiejar
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
@@ -91,6 +93,24 @@ class ServerSecurityTests(unittest.TestCase):
             with self.assertRaises(HTTPError) as ctx:
                 urlopen(req)
             self.assertEqual(ctx.exception.code, 403, f"{method} {path} 應回 403")
+
+    def test_cookie_login_form_flow(self) -> None:
+        jar = http.cookiejar.CookieJar()
+        opener = build_opener(HTTPCookieProcessor(jar))
+        # 未登入訪問首頁應導向 /login 並顯示登入表單
+        with opener.open(f"{self.base_url}/") as resp:
+            html = resp.read().decode("utf-8")
+            self.assertIn("/login", resp.geturl())
+            self.assertIn("NARA 檔案雙語閱讀器", html)
+
+        # 提交正確帳密後應能存取 /api/stats（即使在 read_only 模式）
+        data = urlencode({"username": "nara", "password": "s3cr3t-pass"}).encode("utf-8")
+        req = Request(f"{self.base_url}/login", data=data, method="POST")
+        with opener.open(req) as resp:
+            self.assertEqual(resp.status, 200)
+        with opener.open(f"{self.base_url}/api/stats") as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(payload["read_only"])
 
 
 if __name__ == "__main__":
