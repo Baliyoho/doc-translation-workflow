@@ -200,10 +200,128 @@
     const imgW = img.clientWidth;
     const imgH = img.clientHeight;
     if (!imgW || !imgH) return;
-    wrap.querySelectorAll(".blk.filled").forEach((box) => {
+    const boxes = [...wrap.querySelectorAll(".blk.filled")];
+    for (const box of boxes) {
       const bbox = JSON.parse(box.dataset.bbox || "[0,0,0,0]");
+      placeBox(box, bbox);
       const isTable = box.classList.contains("t-table");
       fitBoxFontSize(box, box.dataset.rawZh || box.textContent || "", isTable, imgW, imgH, bbox);
+    }
+    growClippedBoxes(boxes, imgW, imgH);
+  }
+
+  function placeBox(box, [y1, x1, y2, x2]) {
+    box.style.top = `${y1 / 10}%`;
+    box.style.left = `${x1 / 10}%`;
+    box.style.height = `${Math.max(1.0, (y2 - y1) / 10)}%`;
+    box.style.width = `${Math.max(1.0, (x2 - x1) / 10)}%`;
+  }
+
+  const isClipped = (box) => box.scrollHeight > box.clientHeight + 1;
+
+  // 原稿行高常低於中文可讀字級所需高度：放不下的框先借用周圍空白（右、下、上），
+  // 再把字縮到 MIN_GROW_FONT，最後才允許蓋到鄰框（滑過時該框會移到最上層）。
+  const MIN_GROW_FONT = 8;
+  function growClippedBoxes(boxes, imgW, imgH) {
+    const GAP = 1;
+    const rects = new Map(
+      boxes.map((b) => [b, { x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight }])
+    );
+    const orig = new Map([...rects].map(([b, r]) => [b, { ...r }]));
+    const todo = boxes.filter(isClipped).sort((a, b) => rects.get(a).y - rects.get(b).y);
+
+    for (const box of todo) {
+      const r = rects.get(box);
+      const others = boxes.filter((b) => b !== box).map((b) => rects.get(b));
+      const apply = () => {
+        box.style.left = `${(r.x / imgW) * 100}%`;
+        box.style.top = `${(r.y / imgH) * 100}%`;
+        box.style.width = `${(r.w / imgW) * 100}%`;
+        box.style.height = `${(r.h / imgH) * 100}%`;
+      };
+      const needH = () => Math.ceil(box.scrollHeight + box.offsetHeight - box.clientHeight) + 1;
+
+      // 往右：只有窄到需要折行的框才加寬，最多到同一橫帶的下一個框
+      const growRight = () => {
+        let limit = Math.max(r.x + r.w, imgW * 0.98);
+        for (const o of others) {
+          if (o.x >= r.x + r.w - 2 && o.y < r.y + r.h && o.y + o.h > r.y) limit = Math.min(limit, o.x - GAP);
+        }
+        if (limit <= r.x + r.w) return;
+        box.style.whiteSpace = "pre";
+        const natural = box.scrollWidth + box.offsetWidth - box.clientWidth + 1;
+        box.style.whiteSpace = "";
+        if (natural > r.w) {
+          r.w = Math.min(natural, limit - r.x);
+          apply();
+        }
+      };
+
+      // 往下、再往上：只用沒有其他框的空白
+      const growVertical = () => {
+        const need = needH();
+        if (need <= r.h) return;
+        let floor = imgH;
+        let ceil = 0;
+        for (const o of others) {
+          if (o.x >= r.x + r.w || o.x + o.w <= r.x) continue;
+          if (o.y >= r.y + r.h / 2) floor = Math.min(floor, o.y - GAP);
+          else if (o.y + o.h <= r.y + r.h / 2) ceil = Math.max(ceil, o.y + o.h + GAP);
+        }
+        const bottom = Math.max(r.y + r.h, Math.min(floor, r.y + need));
+        const top = Math.min(r.y, Math.max(ceil, bottom - need));
+        r.y = top;
+        r.h = bottom - top;
+        apply();
+      };
+
+      const isTable = box.classList.contains("t-table");
+      if (!isTable) growRight();
+      growVertical();
+      let sz = parseFloat(box.style.fontSize);
+      while (isClipped(box) && state.fontScale <= 1.05 && sz > MIN_GROW_FONT) {
+        sz = Math.max(MIN_GROW_FONT, sz - 0.5);
+        box.style.fontSize = sz.toFixed(1) + "px";
+        growVertical();
+      }
+      if (isClipped(box)) {
+        r.h = Math.min(imgH, needH());
+        r.y = Math.max(0, Math.min(r.y, imgH - r.h));
+        apply();
+      }
+    }
+    if (todo.length) nudgeOverlaps(boxes, rects, orig, imgH);
+  }
+
+  // 長高後壓到下一框時，讓下一框收掉多餘留白或小幅下移；原稿本來就相疊的（印章、表內標籤）不動
+  function nudgeOverlaps(boxes, rects, orig, imgH) {
+    const MAX_DRIFT = 12;
+    const overlapY = (a, b) =>
+      Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 4
+        ? Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
+        : 0;
+    const sorted = [...boxes].sort((a, b) => orig.get(a).y - orig.get(b).y);
+    sorted.forEach((box, i) => {
+      const r = rects.get(box);
+      const o = orig.get(box);
+      let push = 0;
+      for (const prev of sorted.slice(0, i)) {
+        const p = rects.get(prev);
+        if (overlapY(orig.get(prev), o) > 4 || p.y > r.y) continue;
+        if (overlapY(p, r) > 1) push = Math.max(push, p.y + p.h - r.y);
+      }
+      if (!push) return;
+      const top = r.y + push;
+      if (top - o.y > MAX_DRIFT) return;
+      box.style.height = "0px";
+      const need = box.scrollHeight + box.offsetHeight - box.clientHeight + 1;
+      const h = Math.min(r.h, Math.max(need, r.h - push));
+      if (top + h <= imgH) {
+        r.y = top;
+        r.h = h;
+        box.style.top = `${(r.y / imgH) * 100}%`;
+      }
+      box.style.height = `${(r.h / imgH) * 100}%`;
     });
   }
 
@@ -761,7 +879,6 @@
       const ghostOnly = paneKind === "orig";
 
       for (const b of page.blocks) {
-        const [y1, x1, y2, x2] = b.bbox;
         const box = document.createElement("div");
         box.dataset.blockId = String(b.id);
         box.dataset.bbox = JSON.stringify(b.bbox);
@@ -784,10 +901,7 @@
         if (b.id === state.selectedBlockId) cls += " selected";
 
         box.className = cls;
-        box.style.top = `${y1 / 10}%`;
-        box.style.left = `${x1 / 10}%`;
-        box.style.height = `${Math.max(1.0, (y2 - y1) / 10)}%`;
-        box.style.width = `${Math.max(1.0, (x2 - x1) / 10)}%`;
+        placeBox(box, b.bbox);
 
         if (fillZh && !isImg) {
           box.dataset.rawZh = effZh;
