@@ -1557,3 +1557,8 @@ textarea.editor:focus {
     min-width: 200px;
   }
 }
+
+body.read-only #toggleNaraEditBtn,
+body.read-only #toggleFolderEditBtn {
+  display: none !important;
+}

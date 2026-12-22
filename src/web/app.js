@@ -27,6 +27,7 @@
     naraTagEditMode: false, // NARA分類平常唯讀，點「⋯」才進入編輯
     naraStatusLegendOpen: false, // 點擊狀態圓點展開四種查證狀態說明
     folderTagEditMode: false, // 資料夾標籤平常唯讀，點「⋯」才進入編輯
+    readOnly: false, // 由後端 /api/stats read_only 決定
   };
 
   const els = {
@@ -219,6 +220,8 @@
       api("/api/documents"),
     ]);
     state.stats = stats;
+    state.readOnly = Boolean(stats.read_only);
+    document.body.classList.toggle("read-only", state.readOnly);
     state.tags = tagsRes.tags || [];
     state.folderTags = tagsRes.folder || state.tags.filter((t) => t.kind === "folder");
     state.naraTags = tagsRes.nara || state.tags.filter((t) => t.kind === "nara");
@@ -240,6 +243,8 @@
       api("/api/documents"),
     ]);
     state.stats = stats;
+    state.readOnly = Boolean(stats.read_only);
+    document.body.classList.toggle("read-only", state.readOnly);
     state.tags = tagsRes.tags || [];
     state.folderTags = tagsRes.folder || state.tags.filter((t) => t.kind === "folder");
     state.naraTags = tagsRes.nara || state.tags.filter((t) => t.kind === "nara");
@@ -898,8 +903,8 @@
       return opts.join("");
     };
 
-    const editingNara = state.naraTagEditMode;
-    const editingFolder = state.folderTagEditMode;
+    const editingNara = !state.readOnly && state.naraTagEditMode;
+    const editingFolder = !state.readOnly && state.folderTagEditMode;
     let nara = doc.nara || null;
     if (!nara && doc.metadata_json) {
       try {
@@ -1278,11 +1283,13 @@
     }
 
     document.getElementById("toggleNaraEditBtn").onclick = () => {
+      if (state.readOnly) return;
       state.naraTagEditMode = !state.naraTagEditMode;
       renderInspector();
     };
 
     document.getElementById("toggleFolderEditBtn").onclick = () => {
+      if (state.readOnly) return;
       state.folderTagEditMode = !state.folderTagEditMode;
       renderInspector();
     };

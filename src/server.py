@@ -9,11 +9,13 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import mimetypes
 import os
 import pathlib
 import re
+import secrets
 import sys
 import threading
 from http import HTTPStatus
@@ -51,11 +53,17 @@ class AppContext:
         data_root: pathlib.Path,
         media_root: pathlib.Path | None = None,
         storage: MediaStorage | None = None,
+        read_only: bool = False,
+        auth_user: str | None = None,
+        auth_pass: str | None = None,
     ) -> None:
         self.data_root = data_root.resolve()
         self.db_path = self.data_root / "db" / "archive.sqlite"
         self.docs_md_dir = self.data_root / "docs_md"
         self.write_lock = threading.Lock()
+        self.read_only = bool(read_only)
+        self.auth_pass = (auth_pass or "").strip() or None
+        self.auth_user = ((auth_user or "").strip() or "reader") if self.auth_pass else None
         if storage is not None:
             self.storage = storage
         else:
@@ -85,12 +93,49 @@ def make_handler(ctx: AppContext):
             # 保持精簡日誌輸出
             sys.stderr.write(f"[server] {self.address_string()} - {format % args}\n")
 
+        def _send_security_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Robots-Tag", "noindex, nofollow")
+
+        def _check_auth(self) -> bool:
+            if not ctx.auth_pass:
+                return True
+            auth = self.headers.get("Authorization", "")
+            if auth.startswith("Basic "):
+                try:
+                    raw = base64.b64decode(auth[6:].strip()).decode("utf-8")
+                    if ":" in raw:
+                        user, pwd = raw.split(":", 1)
+                        if secrets.compare_digest(user, ctx.auth_user or "") and secrets.compare_digest(pwd, ctx.auth_pass):
+                            return True
+                except Exception:
+                    pass
+            body = json.dumps({"error": "需要登入驗證"}, ensure_ascii=False).encode("utf-8")
+            self.send_response(HTTPStatus.UNAUTHORIZED)
+            self.send_header("WWW-Authenticate", 'Basic realm="NARA Archive Reader", charset="UTF-8"')
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self._send_security_headers()
+            self.end_headers()
+            self.wfile.write(body)
+            return False
+
+        def _reject_if_read_only(self) -> bool:
+            if not ctx.read_only:
+                return False
+            self._send_error_json(403, "目前為唯讀模式，已停用編輯與寫入功能")
+            return True
+
         def _send_json(self, payload: Any, status: int = 200) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self._send_security_headers()
             self.end_headers()
             self.wfile.write(body)
 
@@ -121,9 +166,10 @@ def make_handler(ctx: AppContext):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             if cache_sec > 0:
-                self.send_header("Cache-Control", f"public, max-age={cache_sec}")
+                self.send_header("Cache-Control", f"private, max-age={cache_sec}" if ctx.auth_pass else f"public, max-age={cache_sec}")
             else:
                 self.send_header("Cache-Control", "no-cache")
+            self._send_security_headers()
             self.end_headers()
             self.wfile.write(data)
 
@@ -142,6 +188,8 @@ def make_handler(ctx: AppContext):
             self._send_error_json(404, "無法解析媒體路徑")
 
         def do_GET(self) -> None:
+            if not self._check_auth():
+                return
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
@@ -178,13 +226,14 @@ def make_handler(ctx: AppContext):
                     docs = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
                     pages = conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
                     conn.close()
-                    self._send_json({"status": "ok", "documents": docs, "pages": pages})
+                    self._send_json({"status": "ok", "documents": docs, "pages": pages, "read_only": ctx.read_only})
                     return
 
                 if path == "/api/stats":
                     conn = ctx.db()
                     data = {
-                        "data_root": str(ctx.data_root),
+                        "data_root": "" if ctx.read_only else str(ctx.data_root),
+                        "read_only": ctx.read_only,
                         "documents": conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0],
                         "pages": conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0],
                         "ocr_done_pages": conn.execute("SELECT COUNT(*) FROM pages WHERE ocr_status='ocr_done'").fetchone()[0],
@@ -523,6 +572,10 @@ def make_handler(ctx: AppContext):
                 self._send_error_json(500, str(exc))
 
         def do_POST(self) -> None:
+            if not self._check_auth():
+                return
+            if self._reject_if_read_only():
+                return
             parsed = urlparse(self.path)
             path = parsed.path
 
@@ -596,6 +649,10 @@ def make_handler(ctx: AppContext):
                 self._send_error_json(500, str(exc))
 
         def do_PATCH(self) -> None:
+            if not self._check_auth():
+                return
+            if self._reject_if_read_only():
+                return
             parsed = urlparse(self.path)
             path = parsed.path
 
@@ -700,6 +757,10 @@ def make_handler(ctx: AppContext):
                 self._send_error_json(500, str(exc))
 
         def do_DELETE(self) -> None:
+            if not self._check_auth():
+                return
+            if self._reject_if_read_only():
+                return
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
@@ -729,6 +790,13 @@ def make_handler(ctx: AppContext):
             except Exception as exc:
                 self._send_error_json(500, str(exc))
 
+        def do_PUT(self) -> None:
+            if not self._check_auth():
+                return
+            if self._reject_if_read_only():
+                return
+            self._send_error_json(405, "不支援 PUT 方法")
+
     return ArchiveHandler
 
 
@@ -737,8 +805,17 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     media_root: pathlib.Path | None = None,
+    read_only: bool = False,
+    auth_user: str | None = None,
+    auth_pass: str | None = None,
 ) -> ThreadingHTTPServer:
-    ctx = AppContext(data_root=data_root, media_root=media_root)
+    ctx = AppContext(
+        data_root=data_root,
+        media_root=media_root,
+        read_only=read_only,
+        auth_user=auth_user,
+        auth_pass=auth_pass,
+    )
     return ThreadingHTTPServer((host, port), make_handler(ctx))
 
 
@@ -748,6 +825,9 @@ def main() -> None:
     parser.add_argument("--media-root", type=pathlib.Path, default=None, help="唯讀原始圖檔根目錄（預設 DATA_ROOT/media）")
     parser.add_argument("--host", default="127.0.0.1", help="監聽位址（NAS Docker 可設 0.0.0.0）")
     parser.add_argument("--port", type=int, default=8765, help="監聽埠號（預設 8765）")
+    parser.add_argument("--read-only", action="store_true", help="唯讀模式：停用所有編輯與寫入 API（也可設環境變數 ARCHIVE_READ_ONLY=1）")
+    parser.add_argument("--auth-user", default=None, help="HTTP Basic Auth 帳號（預設 reader 或環境變數 ARCHIVE_AUTH_USER）")
+    parser.add_argument("--auth-pass", default=None, help="HTTP Basic Auth 密碼（建議改由環境變數 ARCHIVE_AUTH_PASS 傳入）")
     args = parser.parse_args()
 
     db_path = args.data_root / "db" / "archive.sqlite"
@@ -755,8 +835,26 @@ def main() -> None:
         print(f"錯誤：找不到資料庫 {db_path}", file=sys.stderr)
         raise SystemExit(1)
 
-    httpd = create_server(args.data_root, host=args.host, port=args.port, media_root=args.media_root)
-    print(f"文檔翻譯輕量殼已啟動：http://{args.host}:{args.port}/  (DATA_ROOT={args.data_root.resolve()})", flush=True)
+    read_only = args.read_only or os.environ.get("ARCHIVE_READ_ONLY", "").strip().lower() in ("1", "true", "yes")
+    auth_user = args.auth_user if args.auth_user is not None else os.environ.get("ARCHIVE_AUTH_USER")
+    auth_pass = args.auth_pass if args.auth_pass is not None else os.environ.get("ARCHIVE_AUTH_PASS")
+
+    httpd = create_server(
+        args.data_root,
+        host=args.host,
+        port=args.port,
+        media_root=args.media_root,
+        read_only=read_only,
+        auth_user=auth_user,
+        auth_pass=auth_pass,
+    )
+    flags = []
+    if read_only:
+        flags.append("READ_ONLY")
+    if auth_pass:
+        flags.append(f"BASIC_AUTH(user={(auth_user or 'reader').strip() or 'reader'})")
+    mode_txt = f" [{' + '.join(flags)}]" if flags else ""
+    print(f"文檔翻譯輕量殼已啟動：http://{args.host}:{args.port}/{mode_txt}  (DATA_ROOT={args.data_root.resolve()})", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
