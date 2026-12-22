@@ -1,6 +1,6 @@
 # ARCHITECTURE — 文檔翻譯工作流 由什麼組成
 
-> 最後更新：2026-12-21（補齊 R2 正式分批流水線模組與離線測試索引）
+> 最後更新：2026-12-22（補上明暗切換 `theme.js`）
 
 本檔是找東西的起點：這個專案由什麼組成、東西放哪、要找什麼看哪份、哪一份是權威版。規則在 [AGENTS.md](AGENTS.md)，現在做到哪在 [HANDOFF.md](HANDOFF.md)，兩者都不在這裡重述。
 
@@ -87,7 +87,7 @@
 | `src/import_raw_runs.py` | 由 `raw_runs/` 回填既有庫的 OCR 與機譯（保留區塊 UUID 和人工修訂，衝突時回滾）並同步 `docs_md/` | `python3 -X utf8 src/import_raw_runs.py --data-root ...` | `src/db.py`、`src/export_md.py` |
 | `src/archive_cli.py` | Agent 與終端機查詢及彈性標籤管理 CLI（`stats`、`tags`、`docs`、`search`、`show`、`tag`、`glossary`、`export-md`） | `python3 -X utf8 src/archive_cli.py --help` | `src/db.py`、`src/export_md.py` |
 | `src/server.py` | 零外部相依薄後端 Web 服務（REST API、FTS5 檢索、人工校對寫回、NARA 八格表讀寫與左樹同步、標籤編輯與媒體串流） | `python3 -X utf8 src/server.py --data-root pilot_data` | `src/db.py`、`src/nara_classify.py`、`src/storage.py`、`src/export_md.py` |
-| `src/web/` | 瀏覽器動態疊層輕量殼前端（`index.html`、`styles.css`、`app.js`：點擊切換／並排對照、自適應字級、檢索高亮、左欄「NARA分類」三層樹＋「目錄樹」與雙向可拖曳調整尺寸、右欄 NARA 八格著錄與調卷表＋資料夾標籤編輯） | 由 `src/server.py` 提供於 `/` 與 `/static/` | 現代瀏覽器 |
+| `src/web/` | 瀏覽器動態疊層輕量殼前端（`index.html`、`styles.css`、`app.js`、明暗切換 `theme.js`：點擊切換／並排對照、自適應字級、檢索高亮、左欄「NARA分類」三層樹＋「目錄樹」與雙向可拖曳調整尺寸、右欄 NARA 八格著錄與調卷表＋資料夾標籤編輯） | 由 `src/server.py` 提供於 `/` 與 `/static/` | 現代瀏覽器 |
 | `tests/test_portability.py` | R1d 升級與快照、搬遷、來源核對、校訂保護和 CLI／Markdown 引用測試 | `python3 -X utf8 -m unittest discover -s tests -p test_portability.py` | Python 3.12+、Pillow |
 | `tests/test_r3_viewer_cli.py` | R3 端對端自動化測試（資料庫遷移、標籤防覆蓋、FTS5、`docs_md`、CLI、薄後端 API 與路徑穿越安全檢查） | `python3 -X utf8 -m unittest discover -s tests -v` | Python 3.12+（`unittest`） |
 | `tests/test_nara_classify.py` | NARA 層級分類推斷規則（單件優先、年份排除、缺層留空）、資料庫寫入與 `/api/tags` 回傳測試 | `python3 -X utf8 -m unittest discover -s tests -v` | Python 3.12+（`unittest`） |

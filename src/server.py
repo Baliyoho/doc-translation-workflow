@@ -152,19 +152,25 @@ def make_handler(ctx: AppContext):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>登入 — NARA 檔案雙語閱讀器</title>
+<script>try {{ const t = localStorage.getItem("dtw_theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; }} catch {{}}</script>
 <style>
+  :root {{ color-scheme: light dark; --line: light-dark(#c3cdca,#3e4c49); --text: light-dark(#17211f,#e4eae8); --muted: light-dark(#5f6d6a,#90a09c); --accent: light-dark(#1f5550,#8fbdb5); --danger: light-dark(#a43a32,#e0958d); }}
+  :root[data-theme=light] {{ color-scheme: light; }}
+  :root[data-theme=dark] {{ color-scheme: dark; }}
   * {{ box-sizing: border-box; }}
-  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f1218; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif; }}
-  .card {{ width: min(380px, 92vw); background: #171b24; border: 1px solid #2a3140; border-radius: 12px; padding: 28px 24px; box-shadow: 0 18px 40px rgba(0,0,0,.45); }}
-  h1 {{ margin: 0 0 6px; font-size: 19px; color: #f8fafc; }}
-  .sub {{ font-size: 12.5px; color: #94a3b8; margin-bottom: 18px; display: flex; align-items: center; gap: 8px; }}
-  .badge {{ font-size: 11px; padding: 2px 7px; border-radius: 999px; background: rgba(59,130,246,.16); color: #93c5fd; border: 1px solid rgba(59,130,246,.35); }}
-  label {{ display: block; font-size: 12.5px; color: #cbd5e1; margin: 12px 0 5px; }}
-  input {{ width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f1218; color: #f8fafc; font-size: 14px; }}
-  input:focus {{ outline: none; border-color: #3b82f6; }}
-  button {{ width: 100%; margin-top: 18px; padding: 10px 14px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }}
-  button:hover {{ background: #1d4ed8; }}
-  .err {{ margin: 10px 0 4px; padding: 8px 10px; border-radius: 8px; background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.4); color: #fca5a5; font-size: 12.5px; }}
+  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: light-dark(#e9eceb,#111716); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }}
+  .card {{ width: min(380px, 92vw); background: light-dark(#fff,#18201f); border: 1px solid light-dark(#dbe1df,#2a3533); padding: 36px 32px 32px; }}
+  h1 {{ margin: 0 0 8px; font-family: "Songti TC", "Noto Serif TC", "Source Han Serif TC", "PMingLiU", serif; font-size: 24px; font-weight: 700; }}
+  .sub {{ font-size: 13px; line-height: 1.6; color: var(--muted); margin-bottom: 20px; }}
+  .badge {{ white-space: nowrap; }}
+  .badge::before {{ content: "· "; }}
+  label {{ display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }}
+  input {{ width: 100%; padding: 10px 12px; border-radius: 3px; border: 1px solid var(--line); background: light-dark(#fff,#1d2726); color: var(--text); font-size: 16px; }}
+  input:focus {{ outline: none; border-color: var(--accent); }}
+  button {{ width: 100%; margin-top: 22px; padding: 11px 14px; border: 0; border-radius: 3px; background: var(--accent); color: light-dark(#fff,#10201e); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }}
+  button:hover {{ background: light-dark(#17433f,#a9cfc8); }}
+  button:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
+  .err {{ margin: 10px 0 4px; font-size: 13px; color: var(--danger); }}
 </style>
 </head>
 <body>
