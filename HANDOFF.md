@@ -11,7 +11,7 @@
 
 - Repo：public `Baliyoho/doc-translation-workflow`；預設分支：`main`。
 - **工作分支**：無。
-- **工作中**：無（已交棒）
+- **工作中**：`Mac` ／ `Codex App` ／ `㊣　12.25.16｜重啟閱讀器｜工作中｜交棒0次`，2026-12-25 16:50 (+08) 開工
 - 本機能力：
   - Mac（主力執行機，本次環境）：M6 Mac mini 24GB RAM、macOS 27.2.1（arm64）、Python 3.15.2（含 Pillow 13.0.0）、Swift 6.4.2、`uv`、`.venv_paddle/`（Python 3.12 含 `google-genai 3.12.0` 等）、Homebrew `cloudflared 2026.12.2`、`.env` 已配置 `GEMINI_API_KEY`（預計結餘約 TWD 800，實際餘額未驗證，`Auto-reload: Off`）。
   - Win（依前棒紀錄，本次未驗證）：Windows（`DESKTOP-M8MRS05`）、Python 3.13.15（含 Pillow），含 `source/`、`test_samples/`、`pilot_data/`，尚未同步 Mac 新產出的 `data/nara_full/`。
