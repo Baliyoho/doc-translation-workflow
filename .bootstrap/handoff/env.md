@@ -1,4 +1,4 @@
-<!-- source: src/kit v2026-12-18.2 — 權威版在範本，改這裡之前先改範本再同步各專案與全域副本 -->
+<!-- source: src/kit v2026-12-24.1 — 權威版在範本，改這裡之前先改範本再同步各專案與全域副本 -->
 
 # 工具與平台差異（按需讀取）
 
@@ -33,7 +33,7 @@
 
 ### 全域 skill 位置
 
-專案沒有 `.bootstrap/handoff/` 時，讀 `~/.codex/skills/handoff/`。
+專案沒有 `.bootstrap/handoff/` 時，讀 `~/.agents/skills/handoff/`（跟 Antigravity 共用一份）。舊位置 `~/.codex/skills/handoff/` 還留著時，Codex 會把兩份都列出來，可能讀到舊版（macOS CLI `0.174.0`，2026-12-23 用 `codex debug prompt-input` 核對）：裝好新位置後，請使用者移走舊的那份。
 
 ## Antigravity CLI 與桌面 App
 
@@ -48,7 +48,7 @@
 ### 工具與平台差異
 
 - 2026-12-15 macOS CLI 1.5.25 與 App 2.41.1 實測：hook 程序從 `.agents/` 執行，輸入的 cwd 卻是工作區。在新對話送出第一則訊息後查開場事實。缺少時手動跑開場 hook 核對；hook 失敗可能直接放行。
-- 專案接線放 `.agents/hooks.json`。全域 handoff 可裝在 `~/.gemini/config/skills/handoff/`，複製完整六檔。
+- 專案接線放 `.agents/hooks.json`。全域 handoff 裝在 `~/.agents/skills/handoff/`（跟 Codex 共用一份），複製完整六檔。舊位置 `~/.gemini/config/skills/handoff/` 優先，還留著就會讀到舊版：裝好新位置後，請使用者移走舊的那份。
 - **auto 模式擋本機提交**：2026-12-16 macOS CLI 1.5.25 實測，預設 auto 模式下，互動與非互動都一樣：`git add`、`git commit` 建立 `.git/index.lock` 回傳 128（Operation not permitted），fetch 寫 `.git/FETCH_HEAD` 回傳 255；allow 規則解不開。開工標記與交棒都要提交：遇到這個錯誤，請使用者離開 auto 模式（Shift+Tab 或設定 `agentMode`）並逐次核准，或自己在使用者層設定加 `command(git commit)` 等 allow 規則。
 - **非互動 `agy -p` 的提交看安全判斷**：2026-12-17 macOS CLI 1.5.25 日誌，沙箱擋下 `.git` 寫入後改要求不經沙箱執行時，auto 模式另以模型判斷是否放行（日誌 `autorun: safety gate`）。判斷不放行或判斷服務 503 時，非互動模式自動拒絕（`soft-denying tool confirmation`）並結束對話，沒有回覆。同一類提交有時放行、有時被拒；指令越單純越可能放行，但沒有保證。
 - **Windows CLI 預設 auto 沙箱與 1.6.0 headless 拒權**：2026-12-17（CLI 1.5.31／1.5.32）與 2026-12-18（CLI 1.6.0）Windows 11 實測，預設 `auto` 沙箱除封鎖 `.git/index.lock`（`Permission denied`）外，推往本機 bare origin 時 MSYS2 `sh.exe` 會報 `NtCreateDirectoryObject ... 0xC0000022`，沙箱內呼叫 `python`／`py` 也可能遭拒；PowerShell 沙箱常先印出 `InitializeDefaultDrives 作業失敗`（未碰受限路徑時仍可 exit 0）。在 1.6.0 非互動 `agy -p` 轉沙箱外執行時，串接多條 Git 指令（如 `git add ...; git commit ...; git push`）特別容易遭 safety-gate 要求詢問而被 headless 自動拒絕（`stderr` 報 `required the "command" permission`、無回覆、`result.denied_actions` 含 `command`）。拆成單純指令可降低拒率，但穩定寫入與推送仍需使用者主動離開 `auto` 模式或逐次核准。
@@ -65,6 +65,7 @@
 - **開場沒有 `[facts]`**：照上方「開場沒有 [facts] 時依序查」，Windows 特有的是第 3 步的 `python3` 別名。
 - **文件寫的 `python3` 指令**：WindowsApps 的 `python3` 別名找得到但不能用（exit 49、沒有輸出），文件裡寫成 `python3 -X utf8 …` 的指令照抄會失敗，改用 `python`，先用 `python --version` 確認版本夠新（Claude Code，2026-12-11；開場 hook 的同一個別名見上方第 3 步）。
 - **驗證與測試跑得比 macOS 久**：原生 Windows 上一次完整驗證可能要二到四分鐘，常超過指令工具的預設等待（120 秒）。2026-11-16 在一台 Windows 11 上連跑三次，分別是 224、234、244 秒；2026-12-11 另一台 Windows 11 是 110–130 秒，機器之間差很多。約九成花在子程序密集的測試（真的建 Git repo、起子程序比對），同一套在 macOS 上快得多。做法：提高該次指令的 timeout，或丟到背景再取結果。逾時不是驗證失敗，別把它寫成沒過；也不要為了避開上限只跑一部分就宣稱通過。（數字是在 Claude Code 的指令工具下量的；Codex 的等待設定見上方「跑得久的指令」。）
+- **開場 fetch 撞 `.lock`**：IDE 或 Git 圖形工具的背景 fetch（例如 VS Code 系的 `git.autofetch`）跟開場 hook 同時跑，或中斷後留下 `.git/refs/remotes/origin/*.lock`、`.git/FETCH_HEAD.lock`，開場會報 `fetch origin 失敗` 並附 `cannot lock ref`；hook 已等 2 秒重試過一次（Windows 11，2026-12-19）。先看有沒有 `git` 程序還在跑（工作管理員或 `tasklist | findstr git`），有就等它結束再手動重跑 fetch；確定沒有程序在用，才由使用者決定刪掉那個 `.lock`，AI 不自行刪。常撞就請使用者在該工作區關掉背景 fetch（設定 `"git.autofetch": false`）。這是共用制度的「fetch 失敗」：照實回報，沒同步前不改檔。
 - **工作區沙箱下的 Git 更新**：若已授權的 Git 操作被沙箱拒絕寫入 `.git`，用 Codex 的單次命令審核核准該操作，並保留目前的工作區沙箱。推送後核對遠端分支與本機追蹤參照。Windows 實測 HTTP 推送可以在遠端收到 commit 且命令回傳 0 時，仍因無法鎖定 `.git` 而留下舊追蹤參照（Codex CLI `0.166.0`，2026-11-16）。
 
 ## macOS

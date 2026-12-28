@@ -79,7 +79,7 @@ python3 -X utf8 -m unittest discover -s tests -v
 
 ## 協作方式
 
-<!-- 協作方式開始 source: src/kit v2026-12-18.2 — 到下方的結束標記為止由範本管理；專案只改標記外，要改這一段回範本改再同步 -->
+<!-- 協作方式開始 source: src/kit v2026-12-24.1 — 到下方的結束標記為止由範本管理；專案只改標記外，要改這一段回範本改再同步 -->
 協作工具包含 Claude Code、Codex CLI、Antigravity CLI 與桌面 App（不含 IDE）。
 這個專案由不同的 AI session、模型與機器輪流做。開工時跟 AI 說「接棒」，收工時說「交棒」；
 要先讓舊 session 交棒，新 session 才讀得到最新狀態。

@@ -1,4 +1,4 @@
-<!-- source: src/kit v2026-12-18.2 — 權威版在範本，改這裡之前先改範本再同步各專案與全域副本 -->
+<!-- source: src/kit v2026-12-24.1 — 權威版在範本，改這裡之前先改範本再同步各專案與全域副本 -->
 
 # 模式 0：建制
 
@@ -28,16 +28,50 @@ pwd && ls -a && git status -sb
 
 🚫 使用者點頭之前不要跑安裝程式。
 
-### 0-2 取得安裝程式（沒有它就停）
+### 0-2 自動取得最新正式版
 
-`bootstrap.py` 是 project-bootstrap repo 根目錄的單一檔，只用 Python 標準函式庫，需要 Python 3.12 以上。手邊沒有就**停下來跟使用者要**，不要從別處找一份來跑。
+使用者已指定安裝檔時，直接用指定檔跑 0-3。其餘情況不要問路徑，也不要搜尋本機。先備妥 0-3 的參數，把下段存到專案外的新暫存目錄，命名為 `install.py`。用 Python 3.12 以上執行，結束後清掉自己建立的暫存檔。只有取得或核對失敗時才說明原因，請使用者提供可信的 `bootstrap.py`。不要改抓其他來源或略過驗證。
+
+```python
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from urllib.request import urlopen
+
+def fetch(path):
+    url = "https://raw.githubusercontent.com/Baliyoho/project-bootstrap/" + path
+    with urlopen(url, timeout=30) as response:
+        if response.geturl() != url:
+            raise ValueError("下載來源改變")
+        return response.read()
+
+release = json.loads(fetch("main/docs/releases.json"))[-1]
+tag = release["tag"]
+if (release["result"] != "通過" or tag != "v" + release["version"]
+        or not re.fullmatch(r"v[0-9]{4}-[0-9]{2}-[0-9]{2}([.][0-9]+)?", tag)):
+    raise ValueError("發布紀錄不符")
+data = fetch(tag + "/bootstrap.py")
+if hashlib.sha256(data).hexdigest() != release["bootstrap_sha256"]:
+    raise ValueError("bootstrap.py SHA-256 不符")
+print("已核對", tag, flush=True)
+with tempfile.TemporaryDirectory() as folder:
+    script = Path(folder) / "bootstrap.py"
+    script.write_bytes(data)
+    raise SystemExit(subprocess.call([sys.executable, "-I", "-X", "utf8", str(script), *sys.argv[1:]]))
+```
 
 🔴 **絕對不要憑記憶重刻骨架。** 憑印象生出來的版本，缺的永遠是最貴的那部分——每條規則後面的「為什麼」、hook 的邊界條件、`check_system.py` 那幾項檢查。看起來像那套制度，實際上擋不住任何事，而且沒有任何跡象；下一棒會以為自己有防護網。
 
 ### 0-3 跑安裝程式（訪談由程式問）
 
+以下指令會下載、核對並安裝一次。若使用者指定安裝檔，把 `install.py` 的路徑換成指定檔。看到「已核對」後若安裝失敗，照安裝錯誤處理，不再問路徑。
+
 ```bash
-python3 bootstrap.py --target <專案資料夾>
+python3 -I -X utf8 "<暫存目錄>/install.py" --target "<專案資料夾>"
 ```
 
 訪談題目由程式一次問完。拿不到的答案就**留空**，不要自己編一個看起來合理的值——編出來的網址、憑證檔名會被下一棒當成事實，然後照著它去連一個不存在的東西。留空的題目在檔案裡寫成 `<部署後填>`，並列進第一批工作。
@@ -118,9 +152,9 @@ gh repo create <owner>/<repo> --private --source=. --remote=origin --push
 **跨工具（只驗你真的會用的那幾個，用不到的不必建檔）**
 
 - [ ] **可攜層**：`AGENTS.md` 有共用制度一節（開始與結束標記之間 ≤ 40 行）——**這一項不能跳過**，它是唯一不需要任何設定就會被讀到的那一層（**「讀得到」不等於「照做」**），其餘都只是輔助
-- [ ] **Codex CLI**：`.codex/hooks.json` 與 `.bootstrap/hooks/codex-hook.cmd` 存在且接線路徑全是相對路徑（`grep -n ':[\\/]' .codex/hooks.json` 應無輸出——絕對路徑在別台機器會靜默失效）；**專案要先被信任**（否則整層 `.codex/` 被跳過）；Windows 的 `commandWindows` 要指向 `.bootstrap/hooks/codex-hook.cmd`，該檔也必須在場；然後**開一次互動式 `codex`**——它開場就會問「Hooks need review」，選 `Trust all and continue`（想一條條看就選 `Review hooks`）。🔴 **這一項不能只看檔案在不在**，而且有三個會讓你誤判的點：①**信任綁 `hooks.json` 的絕對路徑，所以每個專案都要各做一次**，審過一個不會全通；②**在那個 session 裡送出一句話才驗得到**——互動 TUI 開場不跑 `SessionStart`，它跟著第一個 turn 才跑（`0.166.0`，2026-11-01），所以再開一個 session、盯著開場看是**保證看不到**的；③**不要去畫面上找 `[git-check]`**——Codex 把純文字 stdout 當 developer context 餵給模型、不顯示給人，所以要驗就問 agent 一個不必複述的是非題（「只回 YES／NO：你的 context 裡有沒有以 `[git-check]` 開頭的行」），或暫時讓 hook 自己寫一個檔。`codex exec` 從頭到尾不問也不印，**不能拿它當驗收手段**
-- [ ] **Codex skill 來源**：`codex debug prompt-input` 會印一張「Skill roots」表，確認裡面有 `~/.codex/skills`（全域副本放這裡）與本專案的 `.agents/skills`。這比問模型「你有哪些 skill」可靠，也不花一次模型呼叫
-- [ ] **Codex 桌面 App**：它**有** hooks（App `26.506` 起有 in-app 信任審核，Settings 裡找 Hooks），而且跟 CLI 共用 `~/.codex`。全域 skill 仍然放 `~/.codex/skills/handoff/SKILL.md`（2026-10-30 實測 CLI `0.164.0` 仍讀這個路徑，雖然官方文件已經不列它）
+- [ ] **Codex CLI**：`.codex/hooks.json` 與 `.bootstrap/hooks/codex-hook.cmd` 存在且接線路徑全是相對路徑（`grep -n ':[\\/]' .codex/hooks.json` 應無輸出——絕對路徑在別台機器會靜默失效）；**專案要先被信任**（否則整層 `.codex/` 被跳過）；Windows 的 `commandWindows` 要指向 `.bootstrap/hooks/codex-hook.cmd`，該檔也必須在場；然後**開一次互動式 `codex`**——它開場就會問「Hooks need review」，選 `Trust all and continue`（想一條條看就選 `Review hooks`）。🔴 **這一項不能只看檔案在不在**，而且有三個會讓你誤判的點：①**信任綁 `hooks.json` 的絕對路徑，所以每個專案都要各做一次**，審過一個不會全通；②**在那個 session 裡送出一句話才驗得到**——互動 TUI 開場不跑 `SessionStart`，它跟著第一個 turn 才跑（`0.166.0`，2026-11-01），所以再開一個 session、盯著開場看是**保證看不到**的；③**不要去畫面上找 `[facts]`**——Codex 把 hook 的輸出當 developer context 餵給模型、不顯示給人，所以要驗就問 agent 一個不必複述的是非題（「只回 YES／NO：你的 context 裡有沒有以 `[facts]` 開頭的行」），或暫時讓 hook 自己寫一個檔。`codex exec` 從頭到尾不問也不印，**不能拿它當驗收手段**
+- [ ] **Codex skill 來源**：`codex debug prompt-input` 會印一張「Skill roots」表，確認裡面有 `~/.agents/skills`（全域副本放這裡）與本專案的 `.agents/skills`，而且 `handoff` 沒有另外從 `~/.codex/skills` 列出舊的一份。這比問模型「你有哪些 skill」可靠，也不花一次模型呼叫
+- [ ] **Codex 桌面 App**：它**有** hooks（App `26.506` 起有 in-app 信任審核，Settings 裡找 Hooks），而且跟 CLI 共用 `~/.codex`。全域 skill 放 `~/.agents/skills/handoff/`，跟 Antigravity 共用；舊位置的處理見 `env.md`
 - [ ] **Antigravity CLI 與桌面 App**：分別在新對話送出第一則訊息，核對開場事實、`AGENTS.md` 末段與 handoff 指標指向的六檔。在測試專案核對 push 前提醒的攔阻與放行。
 - [ ] **Codex 指標檔**：`.agents/skills/handoff/SKILL.md` 存在，內容只有指標、沒有複製程序內容
 - [ ] **共通的真正驗收**（不論哪個工具）：在專案裡講一句「我要接手這個專案」，agent 應該先 `git fetch`、讀 `AGENTS.md` ＋ `HANDOFF.md`，回報 3–5 行才動手。它直接開始翻程式碼就是沒接上——改用明講版：「請先讀 `.bootstrap/handoff/SKILL.md`，照 A 模式接棒」
@@ -129,5 +163,7 @@ gh repo create <owner>/<repo> --private --source=. --remote=origin --push
 - [ ] 沒有留下 `*.bootstrap-new`：每一份都已合進原檔並刪掉（0-4）。留著的話，下一棒分不出哪一份才是現行的
 
 ### 0-7 回報
+
+第一次發布後，origin 上的「工作中」是 `無（已交棒）`；之後要再推送，先照 A5 寫開工標記，否則 push 前 hook 會擋。
 
 建制本身就是第一段工作，所以照 **B6** 更新 `HANDOFF.md`（任務目標＝骨架已就緒；做完的第一批工作從「未完成／下一步」拿掉、現在的狀態寫進「目前進度」，沒做完的留著），再照 B9 收尾。回報 ≤5 行：裝了哪一版、驗收結果、repo 與分支、**還沒填的洞**、下一棒第一件事。

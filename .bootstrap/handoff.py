@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """接棒、中途提交與交棒的機械步驟，一條指令做完（交接程序的正常路徑）。
 
-source: src/kit v2026-12-18.2 — 權威版在範本，改這裡之前先改範本再同步各專案。
+source: src/kit v2026-12-24.1 — 權威版在範本，改這裡之前先改範本再同步各專案。
 
 用法（在專案裡任何位置都可以；沒有 python 就用 python3）：
   python -X utf8 .bootstrap/handoff.py takeover [--claim "機器 ／ 工具 ／ session 名" [-m 訊息]]
@@ -27,10 +27,13 @@ handoff：交棒提交。其他欄位由呼叫者先逐欄改好（共用規則 
   改成當下，跑 tools/verify_state.py（結果寫進 HANDOFF.md，不擋）與 tools/check_system.py --staged（不過就不提交），
   寫完結果再跑一次 --staged，過了才 commit 與 push。HANDOFF.md 太大、沒留空間給下一棒的開工標記就停、不改檔。
   push 失敗後重跑同一行：本機的交棒 commit 還沒推上、工作樹乾淨、origin 上仍是自己，就只重推，不另提交。
+同一個資料夾一次只讓一支會寫檔的（takeover --claim、commit、handoff）跑，另一支停下、什麼都不改。這只管程式跑的那幾秒，
+  跟「工作中」標記無關：標記仍是給人看的訊號，不是鎖。
 結束碼：0 通過；1 驗證有未驗證的項目；2 驗證有未達成；3 停下（原因印在最後幾行）。
 """
 import argparse
 import datetime
+import errno
 import pathlib
 import re
 import subprocess
@@ -297,6 +300,8 @@ def handoff(args):
         return resumed
     if not holds(branch, mine, 'handoff'):
         return STOP
+    if refuse_missing(args.files):      # 要在改 HANDOFF.md 之前查
+        return STOP
     path = ROOT / HANDOFF
     lines = path.read_text(encoding='utf-8').split('\n')
     local = [i for i, line in enumerate(lines) if '**工作中**' in line]
@@ -403,8 +408,30 @@ def resume(branch, ahead, dirty, mine):
     return code
 
 
+def refuse_missing(files):
+    """指定的檔在工作樹、index 與上一個 commit 都沒有（多半是檔名打錯）→ 印出來並回傳 True，什麼都不 stage。
+
+    git rm --ignore-unmatch 對不存在的路徑也回 0；不先查，打錯的檔會被默默跳過、其餘照樣提交並推送（2026-12-22）。
+    """
+    missing = []
+    for name in files:
+        path = pathlib.Path(name).resolve()
+        if path.exists() or not path.is_relative_to(ROOT):
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        if not (git('--literal-pathspecs', 'ls-files', '-z', '--', rel).stdout
+                or git('ls-tree', '-z', 'HEAD', '--', rel).stdout):
+            missing.append(name)
+    if missing:
+        print('[git] 找不到指定的檔：%s（工作樹、index 與上一個 commit 都沒有，檔名打錯？）；沒有 stage、沒有提交'
+              % '、'.join(missing))
+    return bool(missing)
+
+
 def stage(files):
     """逐檔 stage（不用 -A）→ staged 清單；失敗或 staged 裡有沒指定的檔回傳 None（staged 保留）。"""
+    if refuse_missing(files):
+        return None
     wanted = set()
     for name in files:
         path = pathlib.Path(name).resolve()
@@ -412,7 +439,8 @@ def stage(files):
             print('[git] %s 不在這個專案裡' % name)
             return None
         # 工作樹上已刪的檔照指定的路徑記成刪除；git add 一個不在 index 也不在工作樹的路徑會失敗。
-        verb = ('add', '--') if path.exists() else ('rm', '--cached', '--ignore-unmatch', '-q', '--')
+        verb = ('add', '--') if path.exists() else (
+            '--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '-q', '--')
         if git(*verb, str(path)).returncode:
             print('[git] git add %s 失敗' % name)
             return None
@@ -474,6 +502,31 @@ def push_and_confirm(branch, mine):
     return 0 if head == remote and expected else STOP
 
 
+def hold_folder():
+    """同一個資料夾一次只讓一支會寫檔的程式跑 → (能不能往下做, 要留到結束的鎖)。
+
+    兩個 session 同時接棒時，一支會讀到另一支寫到一半的 HANDOFF.md，把空檔推上 origin（2026-12-23）。
+    用作業系統的檔案鎖：程式結束或被殺就自動放掉，留下的空檔不必清。鎖不了（沙箱不准寫 .git、檔案系統不支援）
+    不是有人在跑，說一聲、照沒有鎖的時候做；真的寫不了，後面的 git 會停。"""
+    handle = None
+    try:
+        handle = open(ROOT / out('rev-parse', '--git-path', 'handoff-mutex'), 'a')
+        try:
+            import fcntl
+        except ImportError:         # Windows
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        if handle and error.errno in (errno.EAGAIN, errno.EACCES, errno.EDEADLK):
+            handle.close()
+            print('[lock] 停：同一個資料夾有另一支接棒、提交或交棒程式正在跑；沒有改任何東西，等它跑完再重跑同一行')
+            return False, None
+        print('[lock] 沒鎖上（%s），照常往下做；這段時間不要在同一個資料夾開另一個 session 接棒或交棒' % error)
+    return True, handle
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='cmd', required=True)
@@ -487,7 +540,16 @@ def main():
         p.add_argument('-F', action='append', help='從檔案讀 commit 訊息；- 是標準輸入')
         p.add_argument('files', nargs='+' if name == 'commit' else '*')
     args = parser.parse_args()
-    return {'takeover': takeover, 'commit': commit, 'handoff': handoff}[args.cmd](args)
+    lock = None
+    if args.cmd != 'takeover' or args.claim is not None:        # 只讀的接棒不寫檔，不必等
+        free, lock = hold_folder()
+        if not free:
+            return STOP
+    try:
+        return {'takeover': takeover, 'commit': commit, 'handoff': handoff}[args.cmd](args)
+    finally:
+        if lock:
+            lock.close()
 
 
 if __name__ == '__main__':

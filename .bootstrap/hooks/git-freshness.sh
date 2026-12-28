@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# source: src/kit v2026-12-18.2 — 權威版在範本，改這裡之前先改範本再同步各專案。
+# source: src/kit v2026-12-24.1 — 權威版在範本，改這裡之前先改範本再同步各專案。
 # SessionStart hook：fetch 一次，只報事實，不下指示。
 # 用 SessionStart JSON 把最多 5 行 [facts] 放進 context；Codex 會把裸的 [facts] 誤認為壞 JSON。只讀：不 pull、不 push、不寫任何檔。
 # 怎麼判讀交給模型與 AGENTS.md 的共用制度；舊版的判讀表、全綠行與工具身分猜測在 2026-11-13 移除，
@@ -17,9 +17,9 @@ finish() {
   [ -n "$facts" ] || return
   json='import json, sys
 print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.stdin.read()}}, ensure_ascii=False))'
-  # Windows 的 python3 可能只是一個 PATH 找得到、實際執行會失敗的別名。
+  # Windows 的 python3 可能只是一個 PATH 找得到、實際執行會失敗的別名。它沒讀輸入就結束時，printf 會抱怨 Broken pipe，不是錯誤，不印。
   for py in python3 python; do
-    if output=$(printf '%s' "$facts" | "$py" -X utf8 -c "$json" 2>/dev/null) && [ -n "$output" ]; then
+    if output=$(printf '%s' "$facts" 2>/dev/null | "$py" -X utf8 -c "$json" 2>/dev/null) && [ -n "$output" ]; then
       printf '%s\n' "$output"
       return
     fi
@@ -33,8 +33,24 @@ trap finish EXIT
 emit "[facts] 時間 $(date '+%Y-%m-%d %H:%M %z')（session 名用 $(date +%m.%d.%H)）；本機 ${me}；分支 ${branch}"
 
 # 第 2 行：與 origin 的關係
-if ! git fetch --quiet origin 2>/dev/null; then
-  emit "[facts] fetch origin 失敗：不知道本機是不是最新"
+# 背景 fetch（IDE 的 git.autofetch 等）同時在跑會撞 .lock：等 2 秒重試一次。
+# 仍失敗就印 git 的第一行錯誤；殘留的 .lock 不自動刪，那可能是別的程序正在用。
+fetch_origin() { fetch_err=$(git fetch --quiet origin 2>&1); }
+fetch_ok=1
+retried=''
+if ! fetch_origin; then
+  fetch_ok=0
+  case $fetch_err in
+    *'cannot lock'*|*'.lock'*)
+      sleep 2
+      retried='，等 2 秒重試過一次'
+      fetch_origin && fetch_ok=1 ;;
+  esac
+fi
+if [ "$fetch_ok" -eq 0 ]; then
+  reason=$(printf '%s\n' "$fetch_err" | tr -d '\r' | grep -m1 -E '^(fatal|error):')
+  [ -n "$reason" ] || reason=$(printf '%s\n' "$fetch_err" | tr -d '\r' | grep -m1 '[^[:space:]]')
+  emit "[facts] fetch origin 失敗：不知道本機是不是最新（${reason:-git 沒印原因}${retried}）"
   exit 0
 fi
 counts=$(git rev-list --left-right --count "origin/${branch}...HEAD" 2>/dev/null)

@@ -28,7 +28,7 @@
 
 ## 共用結構
 
-<!-- 共用結構開始 source: src/kit v2026-12-18.2 — 到下方的結束標記為止由範本管理，是共用結構表的短表；專案只改標記外，要改這一段回範本改再同步 -->
+<!-- 共用結構開始 source: src/kit v2026-12-24.1 — 到下方的結束標記為止由範本管理，是共用結構表的短表；專案只改標記外，要改這一段回範本改再同步 -->
 每個專案都有的共用文件與機制。每份放什麼、不放什麼、怎麼寫、誰能寫，見 [`docs/doc-guide.md`](docs/doc-guide.md)。必備＝每個部署專案都有；條件式＝條件成立才建；選用＝專案自己決定。
 
 ### 文件
@@ -39,12 +39,13 @@
 | `CLAUDE.md` | 一行 `@AGENTS.md`，讓 Claude Code 讀得到 `AGENTS.md`（Claude Code 有 `CLAUDE.md` 就不自己讀 `AGENTS.md`，官方文件也說部分 session 讀不到） | 必備 |
 | `HANDOFF.md` | 這一棒交給下一棒什麼 | 必備，每條分支一份 |
 | `docs/roadmap.md` | 專案往哪走、每個項目做到哪 | 必備 |
-| `docs/rationale.md` | 現行規則或設定為什麼這樣定 | 必備 |
+| `docs/rationale.md` | 現行規則、設定或決策為什麼這樣定 | 必備 |
 | `docs/history.md` | 什麼時候、誰、決定了什麼；哪些前提變了 | 必備 |
+| `docs/decisions.md` | 現在有哪些決策有效、各管到哪裡；規則、分期、名詞等已有固定位置的不收 | 條件式：有符合收錄門檻的決策才建，專案自己加，不空建 |
 | `docs/glossary.md` | 名詞是什麼意思 | 必備 |
 | `docs/doc-guide.md` | 新內容該寫進哪份文件；每份文件放什麼、不放什麼、怎麼寫、誰能寫 | 必備 |
 | `README.md` | 這個專案是什麼、為什麼做、怎麼開始；寫程式時加開發與驗證，不寫程式時寫成果在哪、怎麼確認；快速開始含連線資料，另有授權；不放交接程序 | 必備 |
-| `ARCHITECTURE.md` | 這個專案由什麼組成、東西放哪、要找什麼看哪份、哪一份是權威版；分段見下 | 必備 |
+| `ARCHITECTURE.md` | 這個專案由什麼組成、東西放哪、要找什麼看哪份、哪一份是權威版；分段見 `docs/doc-guide.md` | 必備 |
 | `CHANGELOG.md` | 對外發版改了什麼 | 條件式：專案有對外發版，專案自己加 |
 | `docs/check/` | 結構與文件自檢報告（`checking-YYMMDD.md`），含覆核與使用者決定 | 條件式：專案執行過自檢才建，不空建 |
 
@@ -62,14 +63,14 @@
 | `.bootstrap/hooks/ag-wrap.sh` | Antigravity 事件與共用 hook 的格式轉換 | 必備 |
 | `.codex/rules/handoff.rules` | Codex 的執行規則：共用規則 6、7 寫得成指令開頭的禁止操作標 forbidden；只在專案的 `.codex/` 被信任時載入，只比指令開頭 | 必備 |
 | `.bootstrap/handoff.py` | 交接程式：接棒（驗證、寫開工標記）、中途提交、交棒（改回已交棒、填交接時間、驗證後提交與推送）的固定步驟一條指令做完；只做程式能確定的事，要判斷的留在下一列的 skill；不放寬共用規則的任何條件 | 必備 |
-| `.bootstrap/handoff/`（六個檔） | 交接程序的參考檔，按需讀取，不是制度成立的前提；不自帶寫入去處表，要提就連 `docs/doc-guide.md`（通則 4）；規則的理由與關鍵事故在 `docs/rationale.md` 的「共用規則的理由」段，skill 不另存理由與事故，做某一步要避開的錯誤寫成那一步旁的一句坑 | 必備部署，選讀 |
-| `.claude/skills/handoff/SKILL.md`、`.agents/skills/handoff/SKILL.md` | 給 Claude Code、Codex 與 Antigravity 的指標，指向上一列；description 由產生程式從權威版的 frontmatter 取得，驗證程式核對（通則 1） | 必備 |
+| `.bootstrap/handoff/`（六個檔） | 交接程序的參考檔，按需讀取，不是制度成立的前提；不自帶寫入去處表，要提就連 `docs/doc-guide.md`；規則的理由與關鍵事故在 `docs/rationale.md` 的「共用規則的理由」段，skill 不另存理由與事故，做某一步要避開的錯誤寫成那一步旁的一句坑 | 必備部署，選讀 |
+| `.claude/skills/handoff/SKILL.md`、`.agents/skills/handoff/SKILL.md` | 給 Claude Code、Codex 與 Antigravity 的指標，指向上一列；description 由產生程式從權威版的 frontmatter 取得，驗證程式核對 | 必備 |
 | `.bootstrap/self-check/`（`SKILL.md`、`report.tmpl`） | 結構與文件自檢、覆核與記決定的參考檔及固定報告範本，按需讀取；使用者要求「自檢」或「覆核」時才執行（不自動、不排程），只報告不修 | 必備部署，選讀 |
-| `.claude/skills/self-check/SKILL.md`、`.agents/skills/self-check/SKILL.md` | 給 Claude Code、Codex 與 Antigravity 的自檢指標，指向上一列；description 由產生程式從權威版的 frontmatter 取得，驗證程式核對（通則 1） | 必備 |
+| `.claude/skills/self-check/SKILL.md`、`.agents/skills/self-check/SKILL.md` | 給 Claude Code、Codex 與 Antigravity 的自檢指標，指向上一列；description 由產生程式從權威版的 frontmatter 取得，驗證程式核對 | 必備 |
 | `.claude/skills/<名稱>/`、`.agents/skills/<名稱>/` | 專案自己的操作食譜；後者只放指標 | 條件式：同一操作做過兩次以上而且踩過坑 |
 | `tools/verify_state.py` | 專案驗證：`HANDOFF.md` 的專案驗證指令預設指向它，可包任意命令；查專案自己的服務、測試或要人工確認的項目 | 必備 |
 | `tools/check_system.py` | 制度檢查：每個專案都一樣的機械檢查，範圍見 `docs/doc-guide.md` | 必備 |
-| `.bootstrap/answers.json` | 安裝訪談的答案，更新時用；不含祕密 | 條件式：用安裝程式裝的專案 |
+| `.bootstrap/answers.json` | 安裝訪談的答案與共用檔的指紋，更新時用；不含祕密 | 條件式：用安裝程式裝的專案 |
 | `.gitignore` | 排除祕密樣式與本機檔 | 必備 |
 | `.gitattributes` | 換行規則 | 必備 |
 <!-- 共用結構結束 -->

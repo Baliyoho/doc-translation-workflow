@@ -52,7 +52,7 @@
                   沒寫的算未達成。規則改了卻沒留下誰、何時、為什麼決定，下一棒只看得到規則變了，
                   分不出是使用者的決定還是 AI 自己改的。從 `docs/history.md` 第一次出現的 commit
                   查起；淺層 clone 看不到完整歷史，這項算未驗證
- 11. 結構       ——共用結構的必備路徑都在；各文件的段落標題齊全（`HANDOFF.md` 在第 7 項）；
+ 11. 結構       ——共用結構的必備路徑都在；各文件的段落標題齊全（`HANDOFF.md` 在第 7 項；條件式文件存在才查）；
                   每份現行文件（`archive/` 以外的 Markdown）都出現在 `ARCHITECTURE.md`，
                   本身或所在資料夾都算；`ARCHITECTURE.md`「專案本體」表第一欄用 code 寫的路徑
                   要真的存在；`docs/` 底下專案自己的文件在 `docs/doc-guide.md`「專案文件」有一節
@@ -67,7 +67,8 @@
                   一分岔，照指標做的那一棒就走舊步驟。只查格式，不查步驟對不對、坑寫全沒有；
                   孤兒與死連結由第 11、1 項查
  13. 協作文件   ——路線圖項目表欄位齊全且 ID 不重複；`HANDOFF.md` 提到的項目 ID（跟 `docs/roadmap.md` 項目表同字首的字樣）都要在項目表；
-                  `docs/rationale.md` 產生區段以外的每個 `###` 段落，都要有 `AGENTS.md` 的規則連進來；
+                  `docs/rationale.md` 產生區段以外的每個 `###` 段落，都要有 `AGENTS.md` 的規則或
+                  `docs/decisions.md` 的決策連進來；`docs/decisions.md`（有才查）每則四欄齊全、理由連結指得到段落；
                   `docs/history.md` 每一筆舊的只能改「狀態：」以後的字。指向不存在的項目、撤銷的規則
                   留下理由、改寫過去的決定，都不會有別的徵兆。只查 ID、連結與文字有沒有變，
                   不查內容對不對；淺層 clone 看不到歷史，歷史那一半算未驗證
@@ -77,7 +78,7 @@
 
 每行保留細的狀態，最後一行用三種判定彙總：有問題是未達成（結束碼 2），有項目跳過或沒跑成是未驗證（結束碼 1），全部查過而且乾淨才是通過（結束碼 0）。`--docs-only` 跳過第 7 項，所以至多是未驗證。Git 還在追蹤、工作樹上卻沒有的檔（搬走或刪掉還沒 stage）先列出來，算未達成。本工具唯讀，絕不修改任何檔案。
 
-source: src/kit v2026-12-18.2 — 權威版在範本，改這裡之前先改範本再同步各專案。
+source: src/kit v2026-12-24.1 — 權威版在範本，改這裡之前先改範本再同步各專案。
 「專案設定」區塊以外的內容應與權威版一致；副本落後時用這一行辨識。
 """
 import argparse
@@ -87,6 +88,7 @@ import pathlib
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 
 # ── 專案設定（部署後依實際情況調整）────────────────────────────
 # 過期字串：搬遷／改名後不該再出現的東西。留空 list 就跳過這項檢查。
@@ -160,6 +162,13 @@ REQUIRED_PATHS = (
     'tools/verify_state.py', 'tools/check_system.py',
     '.gitignore', '.gitattributes',
 )
+# 條件式文件：條件成立才由專案自己建，所以不在必備路徑裡；存在時不算專案自己的文件，段落標題要齊。
+# 鍵等於結構表「文件」標條件式的路徑（資料夾以 / 結尾），標題等於文件指南裡的最小骨架。
+CONDITIONAL_DOCS = {
+    'docs/decisions.md': ('## 生效中的決策',),
+    'CHANGELOG.md': (),
+    'docs/check/': (),
+}
 REQUIRED_HEADINGS = {
     'AGENTS.md': ('## 共用制度', '## 專案專用', '### 專用規則', '### 例外', '### 按需讀取'),
     'ARCHITECTURE.md': ('## 找什麼看哪份', '## 共用結構', '## 專案本體', '## 資料流', '## 不在 Git 的東西'),
@@ -170,6 +179,10 @@ REQUIRED_HEADINGS = {
     'docs/glossary.md': ('## 共用名詞', '## 專案名詞'),
     'docs/doc-guide.md': ('### 文件設計原則', '## 專案文件'),
 }
+# 第 13 項：決策文件每則的欄位；理由連結從 docs/ 的位置算。
+DECISION_FILE, DECISION_SECTION = 'docs/decisions.md', '## 生效中的決策'
+DECISION_FIELDS = ('決定', '適用範圍', '為什麼', '出處')
+DECISION_LINK_RE = re.compile(r'\]\(rationale\.md#([^)\s]+)\)')
 # 第 12 項：專案操作食譜。段落標題與入口上限的權威是範本，範本驗證程式核對這裡跟範本一致；改這裡之前先改範本。
 RECIPE_DIR, RECIPE_POINTER_DIR = '.claude/skills', '.agents/skills'
 # 範本管的 skill：內容在工具中立的 .bootstrap/<名稱>/，兩個工具的 skill 目錄都只放指標。
@@ -260,7 +273,7 @@ def strip_code(text):
 
 
 def link_target(raw):
-    """從 `](...)` 裡取出真正的路徑：去掉 <>、去掉 "title"、去掉 anchor。
+    """從 `](...)` 裡取出真正的路徑：去掉 <>、去掉 "title"、去掉 anchor、解開 %20 這類編碼。
 
     `[x](path "title")` 舊版會拿 `path "title"` 去開檔，必然不存在——又一種假警報。
     """
@@ -269,7 +282,8 @@ def link_target(raw):
     link = TITLE_RE.sub('', link).strip()
     if link.startswith('<') and link.endswith('>'):
         link = link[1:-1].strip()
-    return link.split('#')[0].strip()
+    # 先切 anchor 再解碼：檔名裡的 # 寫成 %23，反過來會被切斷。
+    return unquote(link.split('#')[0]).strip()
 
 
 def check_links(files):
@@ -348,7 +362,7 @@ def check_busy_field(files):
             continue
         # 2026-10-31 加：標記在「工作中」的時候必須帶工具欄
         # （`機器` ／ `工具` ／ `session 名`，最後一欄可選）。少了工具名，同一台機器換個
-        # 工具就會落進 hook 的「大概是你自己另一個視窗」🟡，而同機器通常就是同一個工作樹，
+        # 工具就分不出是不是自己另一個視窗，而同機器通常就是同一個工作樹，
         # 兩個 agent 即時互相覆寫——比跨機器那個洞更貴。新格式少一欄不會壞掉，只會靜默
         # 退化回舊行為，而退化後的畫面跟「沒這個機制」一模一樣，所以要擋在這裡。
         # 判別子是 session 名裡的全形豎線：`機器` ／ `工具` 的第二欄不會有它，
@@ -418,7 +432,7 @@ def check_snapshot(files):
         # 訊息指著錯的方向，而同一份檔案真的有兩個同名章節。
         hits = re.findall(r'^## ' + re.escape(heading), text, re.M)
         if len(hits) == 0:
-            bad.append('%s 缺少章節「## %s」（B6 的覆寫模板有這一節）'
+            bad.append('%s 缺少章節「## %s」（這一節放什麼見 docs/doc-guide.md 的 HANDOFF.md 一節）'
                        % (HANDOFF_FILE, heading))
         elif len(hits) > 1:
             bad.append('%s 有 %d 個「## %s」——它是當下快照，不要往下疊成日誌'
@@ -528,6 +542,12 @@ def rule_items(agents):
     return items
 
 
+def reason_anchors(text):
+    """理由檔裡連得到的錨點：`<a id>` 與各級標題。"""
+    return (set(re.findall(r'<a id="([^"]+)"', text))
+            | {heading_anchor(m) for m in re.findall(r'(?m)^#{1,6} (.+)$', text)})
+
+
 def check_reasons():
     """第 9 項：每條專用規則都連到理由檔裡找得到的錨點。
 
@@ -542,8 +562,7 @@ def check_reasons():
                 % (AGENTS_FILE, RULE_SECTION.lstrip('# '))]
     reasons = pathlib.Path(REASON_FILE)
     text = reasons.read_text(encoding='utf-8') if reasons.is_file() else ''
-    anchors = set(re.findall(r'<a id="([^"]+)"', text))
-    anchors |= {heading_anchor(m) for m in re.findall(r'(?m)^#{1,6} (.+)$', text)}
+    anchors = reason_anchors(text)
     bad = []
     for item in items:
         head = re.match(r'(\d+)\.', item[0]).group(1)
@@ -665,20 +684,48 @@ def outside_regions(text):
     return re.sub(r'(?s)<!-- (\S+?)開始.*?<!-- \1結束 -->', '', text)
 
 
-def orphan_reasons(reasons, agents):
-    """理由檔專案部分的 ### 段落，沒有任何 AGENTS.md 的連結指到它（`<a id>` 或標題錨點）。"""
-    linked = set(REASON_LINK_RE.findall(agents))
+def orphan_reasons(reasons, agents, decisions=''):
+    """理由檔專案部分的 ### 段落，AGENTS.md 與決策文件都沒有連結指到它（`<a id>` 或標題錨點）。"""
+    linked = set(REASON_LINK_RE.findall(agents)) | set(DECISION_LINK_RE.findall(strip_code(decisions)))
     bad, pending = [], set()
     for line in outside_regions(reasons).split('\n'):
         pending |= set(re.findall(r'<a id="([^"]+)"', line))
         if line.startswith('### '):
             title = line[4:].strip()
             if not ((pending | {heading_anchor(title)}) & linked):
-                bad.append('%s 的「%s」沒有 %s 的規則連進來：規則撤銷了就刪段並把理由搬進 %s'
-                           % (REASON_FILE, title, AGENTS_FILE, HISTORY_FILE))
+                bad.append('%s 的「%s」沒有 %s 的規則連進來，也沒有 %s 的決策連進來：撤銷了就刪段並把理由搬進 %s'
+                           % (REASON_FILE, title, AGENTS_FILE, DECISION_FILE, HISTORY_FILE))
             pending = set()
         elif line.strip() and not line.startswith('<a id='):
             pending = set() if line.startswith('#') else pending
+    return bad
+
+
+def decision_problems(decisions, reasons):
+    """決策文件每一則（「生效中的決策」底下的 ###）：四欄齊全，「為什麼」連得到理由檔的段落。
+
+    天花板：不查是否符合收錄門檻、是否還有效、有沒有跟別的文件重複。
+    """
+    entries, inside = [], False
+    for line in strip_code(decisions).split('\n'):
+        if line.startswith('## '):
+            inside = line.rstrip() == DECISION_SECTION
+        elif inside and line.startswith('### '):
+            entries.append((line[4:].strip(), []))
+        elif inside and entries:
+            entries[-1][1].append(line)
+    bad, anchors = [], reason_anchors(reasons)
+    for title, body in entries:
+        fields = {m[1]: m[2] for m in (re.match(r'- \*\*([^*]+)\*\*：\s*(.*)$', l) for l in body) if m}
+        for name in DECISION_FIELDS:
+            if not fields.get(name, '').strip():
+                bad.append('%s 的「%s」缺「%s」一欄' % (DECISION_FILE, title, name))
+        links = DECISION_LINK_RE.findall(fields.get('為什麼', ''))
+        if fields.get('為什麼', '').strip() and not links:
+            bad.append('%s 的「%s」沒有連到 %s 的理由' % (DECISION_FILE, title, REASON_FILE))
+        for anchor in links:
+            if anchor not in anchors:
+                bad.append('%s 的「%s」理由連結指不到 %s 裡的段落：#%s' % (DECISION_FILE, title, REASON_FILE, anchor))
     return bad
 
 
@@ -712,11 +759,12 @@ def check_history_edits():
 def check_documents():
     """第 13 項 → (問題, 沒查成的原因清單)：協作文件之間。
 
-    天花板：ID 只認跟項目表同字首的字樣；理由段落只看有沒有規則連進來，不看理由還成不成立；
+    天花板：ID 只認跟項目表同字首的字樣；理由段落只看有沒有規則或決策連進來，不看理由還成不成立；
     歷史紀錄只看舊筆的文字有沒有變，不看新筆寫得對不對。
     """
     bad, skipped = [], []
-    texts = {n: pathlib.Path(n).read_text(encoding='utf-8') for n in (HANDOFF_FILE, ROADMAP_FILE, REASON_FILE, AGENTS_FILE)
+    texts = {n: pathlib.Path(n).read_text(encoding='utf-8')
+             for n in (HANDOFF_FILE, ROADMAP_FILE, REASON_FILE, AGENTS_FILE, DECISION_FILE)
              if pathlib.Path(n).is_file()}
     if ROADMAP_FILE in texts:
         ids, errors = roadmap_table(texts[ROADMAP_FILE])
@@ -724,7 +772,9 @@ def check_documents():
         for i in handoff_unknown_ids(texts.get(HANDOFF_FILE, ''), ids):
             bad.append('%s 提到項目 %s，%s 的項目表沒有這個 ID' % (HANDOFF_FILE, i, ROADMAP_FILE))
     if REASON_FILE in texts and AGENTS_FILE in texts:
-        bad += orphan_reasons(texts[REASON_FILE], texts[AGENTS_FILE])
+        bad += orphan_reasons(texts[REASON_FILE], texts[AGENTS_FILE], texts.get(DECISION_FILE, ''))
+    if DECISION_FILE in texts:
+        bad += decision_problems(texts[DECISION_FILE], texts.get(REASON_FILE, ''))
     edits, why = check_history_edits()
     bad += edits
     if why:
@@ -741,17 +791,18 @@ def mentions(path, text):
 def check_structure(files):
     """第 11 項：必備路徑、段落標題、孤兒文件、專案本體表的路徑。
 
-    天花板：只查在不在。條件式文件的條件（有沒有對外發版、有沒有操作食譜）程式看不出來，不查；
+    天花板：只查在不在。條件式文件的條件（有沒有對外發版、有沒有符合門檻的決策）程式看不出來，
+    只在它存在時查段落標題；
     文件內容對不對、索引那一列寫得清不清楚，靠寫的人。
     """
     bad = []
     for rel in REQUIRED_PATHS:
         if not pathlib.Path(rel).exists():
             bad.append('缺必備的 %s（共用結構要每個專案都有）' % rel)
-    for rel, heads in REQUIRED_HEADINGS.items():
+    for rel, heads in {**REQUIRED_HEADINGS, **CONDITIONAL_DOCS}.items():
         path = pathlib.Path(rel)
         if not path.is_file():
-            continue          # 上面已經報缺檔
+            continue          # 必備的上面已經報缺檔；條件式的沒有就不查
         have = {l.rstrip() for l in strip_code(path.read_text(encoding='utf-8')).split('\n')}
         for head in heads:
             if not any(h in have for h in head.split('|')):
@@ -819,8 +870,10 @@ def guide_problems(files):
            for rel, body in blocks.items() for col in GUIDE_MUST if col not in body]
     for md in files:
         rel = md.as_posix()
-        if not rel.startswith('docs/') or rel in REQUIRED_PATHS or rel.startswith('docs/check/') or 'archive/' in ('/' + rel):
+        if not rel.startswith('docs/') or rel in REQUIRED_PATHS or 'archive/' in ('/' + rel):
             continue
+        if any(rel == c or (c.endswith('/') and rel.startswith(c)) for c in CONDITIONAL_DOCS):
+            continue          # 條件式文件的規定在共用區段，不必另寫一節
         if not any(rel == b or rel.startswith(b + '/') for b in blocks):
             bad.append('%s 是專案自己的文件，%s「專案文件」沒有它的一節' % (rel, GUIDE_FILE))
     return bad
@@ -959,46 +1012,46 @@ MANAGED = {
     "whole": "5f523ad2a522a208aaec344428c941c57749f5ed4f3e2461ed4db703467e8ffe"
   },
   ".agents/skills/handoff/SKILL.md": {
-    "whole": "edd67f942aa9cd411b5c85ea9391f37e9f32f0c8bde209cc3d4fef28668ccffe"
+    "whole": "5c0f0b8611ee8ae30f91bed66a1ff5f741e142601fe4a351db377718167ac20d"
   },
   ".agents/skills/self-check/SKILL.md": {
-    "whole": "423b8ffd9b572ba8a2687dd046275be9b2539331cb486b6a6b73b4b86c98aa3f"
+    "whole": "6dc23514f334938f76cb9f04abd4a5518d1fed79faef764e292a996158059732"
   },
   ".bootstrap/handoff.py": {
-    "whole": "4c87108644b939d2db4af6d2ddcd0eff6d673da3520fbe2936d29f433754a564"
+    "whole": "6dde0bf69ed56ea2a4458ddb5c8e7927f38138ad6a0058f4f591256b6c35aec3"
   },
   ".bootstrap/handoff/SKILL.md": {
-    "whole": "d378b6c91e53d296fa0dfd4c85fcaa6654dfcf8106030c56a6277170989945ae"
+    "whole": "c8ffa54b8ea514456f85e73bcc846d694405f8541da5070653c0a382d2adf81a"
   },
   ".bootstrap/handoff/env.md": {
-    "whole": "1ca9a506d8084f798c2512aad9f64a5cd9d822e0cd91ccaf538a821a4c7edf6f"
+    "whole": "db468fad3ab99a66d4569a9808e62d4df0ed7aa609eefe0f4293e703d03b0245"
   },
   ".bootstrap/handoff/mode-0.md": {
-    "whole": "604add1c4d9418f0ced48611be56462c71464d19d9d2f808e5135f613378d84f"
+    "whole": "f53a3e5e372898b4dd5fea3c73f55e94872ef36bb0e53f03a868cf5e9c90d21c"
   },
   ".bootstrap/handoff/mode-a-stop.md": {
-    "whole": "dbe39d840e705856cd369c7dadf1d401b3b869a75ca192c77901ed671516cd91"
+    "whole": "b8ca0f099eeec6030224d8b3bb633c25e496ce64fdd929631a4d5d0b7ac22cdf"
   },
   ".bootstrap/handoff/mode-a.md": {
-    "whole": "955d7eb5e0f73109f08fcff89c9d14ebf171cd1c89c3cecaefd208cb80d0a606"
+    "whole": "5a6d647ea6fd4d82b908a1d6489229a46315a8161ee74eff83cd8fc80120ebbe"
   },
   ".bootstrap/handoff/mode-b.md": {
-    "whole": "516d496bd76ad2739a8cc49b0b7589ea1203046dd0642972dff8ed723a70a979"
+    "whole": "18827c5f5d024b4d33a5a55cfe38f2b03b0ac59f2f4ae4eb57db352084366d24"
   },
   ".bootstrap/hooks/ag-wrap.sh": {
-    "whole": "0ee5b2decc96095e68b2694a02df3d23116176fb5f17415c217589544f5494cf"
+    "whole": "692eb277f414cb0335642af7f08ba2360a6b385ee1d2e4f2cb05a010c11f4ed3"
   },
   ".bootstrap/hooks/codex-hook.cmd": {
-    "whole": "a5dfcacf19a3135b8230a83c8aeb710759d5c00b03f1d8f16fc882286e056a9d"
+    "whole": "95123c53d9251f364dff295b0f6670936da6dee5cffb76f634c6b7ca7cbf9de5"
   },
   ".bootstrap/hooks/git-freshness.sh": {
-    "whole": "fad48fb82859515c426f881de05040a4f08b7ffa56b44c96dee3968d227e8f54"
+    "whole": "2ec60b2aa75e137fa8df815a64baa34830d24e1871a37d0f6be29b7ffb9238a0"
   },
   ".bootstrap/hooks/pre-push-handoff.sh": {
-    "whole": "97092fd77fbc69f7200b35bd68ae98ae050b6cf07e8cef3df57852a3a87815d3"
+    "whole": "0bbe287bc769297eaf7481060c4ca94840ae7ded0a1a882c8e70778fe92298ae"
   },
   ".bootstrap/self-check/SKILL.md": {
-    "whole": "d8d3c7564740547aa6be0c43078320e7e003ac5eddd34e169f89215f6f2874fc"
+    "whole": "5a1e3bd134534b5adc0de9d58443269420f4c570bd33fb5d93691172d46f819b"
   },
   ".bootstrap/self-check/report.tmpl": {
     "whole": "9ad07ce9d687d9ea2ed22d768bb5e07106b6065575bc406dab25e9c1ca43df63"
@@ -1072,10 +1125,10 @@ MANAGED = {
     }
   },
   ".claude/skills/handoff/SKILL.md": {
-    "whole": "edd67f942aa9cd411b5c85ea9391f37e9f32f0c8bde209cc3d4fef28668ccffe"
+    "whole": "5c0f0b8611ee8ae30f91bed66a1ff5f741e142601fe4a351db377718167ac20d"
   },
   ".claude/skills/self-check/SKILL.md": {
-    "whole": "423b8ffd9b572ba8a2687dd046275be9b2539331cb486b6a6b73b4b86c98aa3f"
+    "whole": "6dc23514f334938f76cb9f04abd4a5518d1fed79faef764e292a996158059732"
   },
   ".codex/hooks.json": {
     "keys": [
@@ -1091,27 +1144,27 @@ MANAGED = {
     }
   },
   ".codex/rules/handoff.rules": {
-    "whole": "eb7b3e97688caa23b345c517ba02e3887d3cebfb9c90eab793e7be32a2b6a180"
+    "whole": "958cd851b804a667440554c1db7c36d2d438f1e22600d14dbba91a25f8f2e31a"
   },
   ".gitattributes": {
     "regions": {
-      "換行規則": "c1d70f5dc019f5d3feb3b1d223853daf84f460ff1aa841ad0795c3cb4a8a7052"
+      "換行規則": "94f8beee53a7f8fcd510add94dcbcfd2f5c462d1616cd5168ef8eeb597ae6bcf"
     }
   },
   ".gitignore": {
     "regions": {
-      "祕密與本機檔": "103cf4df1196766778b01ead71126019ac47afdb68a0f5b7f567aa4049b8a1fb"
+      "祕密與本機檔": "13bcb7932797b534eeba50993d2120ade131a5a6fe93b3d3691ff69b959787ca"
     }
   },
   "AGENTS.md": {
     "regions": {
-      "共用制度": "e59025026e370200733a0f31b241927e41763eed6bc6ccf02d143fe65a49e1a2",
-      "按需讀取": "db7400008df7c74b21085eaf2f61b710b6b952f941a7992a5ee25db1818d8787"
+      "共用制度": "fb154cd9c89e7760fc0d71e0fd6f55f6510c3727515258516fb160bdbeb19794",
+      "按需讀取": "b3c081436eae4a513c029d1b62de81e7a280bae72c3748def763832f0a4f1703"
     }
   },
   "ARCHITECTURE.md": {
     "regions": {
-      "共用結構": "1d303359c19990dc78514c65dd9cb69146cc872e1a8afcb9af098b5691c5e24a"
+      "共用結構": "934c6026b06a995f8c38df781d6e92c452f1721e5c652128f94aca250267ba23"
     }
   },
   "CLAUDE.md": {
@@ -1119,34 +1172,34 @@ MANAGED = {
   },
   "README.md": {
     "regions": {
-      "協作方式": "bc8c6ac9bf91f5fe4e790ddf9d5242a0806a897a427c07fd86cd516248c2ab76"
+      "協作方式": "d6685a71659b5e097094620c1684ab372710ed6ad9ec8b2bcdca20e755449328"
     }
   },
   "docs/doc-guide.md": {
     "regions": {
-      "共用文件規定": "770ac0d9b43cc637f13a1f0d2d5433dc287233efb83006b4cf535052fcc3bfd4"
+      "共用文件規定": "e417f00956d04c9a7c60fcd4427d1a8ef0deae8fbebda8fc4345be6472c38be8"
     }
   },
   "docs/glossary.md": {
     "regions": {
-      "共用名詞": "4380b0325094d84664f36fde8d252a43d3dc67691f1d859e737d68910bedf263",
-      "檔頭": "7cbaba061e47dba0f1ce7a62698b30568abb57b74a77c2ef009da392b8dfc86a"
+      "共用名詞": "5398eec0cfd1684c0785a150a21160bf74e9c9e0f8969b85f2dbdcf05ad4731f",
+      "檔頭": "901c2a66cc088d13df4a4d04c340b8887e0cdaf5fe969b4cb63871b453f0ef21"
     }
   },
   "docs/history.md": {
     "regions": {
-      "檔頭": "f13eb61dbf7b5d86d65132673a1789b58a7d620bd9b3e5f4545fd09a4672af80"
+      "檔頭": "e2ce69f4efbc65fb51e93aac180aa36a9646d279582e4b9986e1eef383f8ffcc"
     }
   },
   "docs/rationale.md": {
     "regions": {
-      "共用規則的理由": "ab1fd6ef37f4c89fc2502543dbb0664e339f5c16d0de6a37202007ed7f82bdcb",
-      "檔頭": "a81df69aa7117a653f2a06f82596d10e433df7d14d2f8abd1c58b3eb29d9875d"
+      "共用規則的理由": "8ae4f7b3629782b6cf6269e0357b06c45da088cf9b9fc39300e65d8606118029",
+      "檔頭": "ca95b7b8327cfa68999ebf440d7f92e8d3f610d716c33e2c34d8bc2b4be6a9f3"
     }
   },
   "docs/roadmap.md": {
     "regions": {
-      "檔頭": "9595040e7d756f945691d1f0791a38c300d6f04f8aabb8872d69d363cfa38122"
+      "檔頭": "acf9369553ffa473d7beaf121fdc5d42d73281270f1c7876f2814aceea15723b"
     }
   }
 }
@@ -1221,7 +1274,7 @@ def reference_problems(files):
     pattern = re.compile(r'(?:範本說明|部署包)\s*第?\s*\d+(?:\.\d+)*\s*節'
                          r'|(?<![A-Za-z0-9_])v\d+\s*[QFD]\d+(?![A-Za-z0-9_])')
     return ['%s:%d 引用未部署的範本章節或決策編號：%s' % (path, n, match.group())
-            for path in files if path.as_posix() in REQUIRED_PATHS
+            for path in files if path.as_posix() in REQUIRED_PATHS or path.as_posix() == DECISION_FILE
             for n, line in enumerate(strip_code(path.read_text(encoding='utf-8')).splitlines(), 1)
             if (match := pattern.search(line))]
 
@@ -1414,7 +1467,7 @@ def main():
         for b in docs:
             print(f'            {b}')
     elif not (why or args.quiet):
-        print('[docs]    HANDOFF 引用的項目 ID 都在路線圖，理由檔的段落都有規則連進來，歷史紀錄舊筆沒被改')
+        print('[docs]    HANDOFF 引用的項目 ID 都在路線圖，理由檔的段落都有規則或決策連進來，歷史紀錄舊筆沒被改')
 
     if args.staged:
         refreshed = check_handoff_refreshed()

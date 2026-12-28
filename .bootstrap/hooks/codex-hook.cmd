@@ -1,5 +1,5 @@
 @echo off
-rem source: src/kit v2026-12-18.2 - authority is the kit; edit it first, then sync.
+rem source: src/kit v2026-12-24.1 - authority is the kit; edit it first, then sync.
 rem Codex Windows launcher. Plumbing only; rules stay in the existing .sh files.
 rem ASCII-only, LF-only, no labels or multiline parenthesised blocks. See section 3.17.
 setlocal

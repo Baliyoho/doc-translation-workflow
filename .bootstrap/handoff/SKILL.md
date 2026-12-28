@@ -3,7 +3,7 @@ name: handoff
 description: 交接制度的參考檔（按需讀取，不是必讀）：接棒時 git 狀態不正常（落後、領先、分岔、fetch 失敗、來源不明的未提交變更、別人的「工作中」標記）怎麼判讀與處理；交棒時 HANDOFF.md 怎麼覆寫、怎麼安全提交與 push；中途同步；在還沒有這套制度的資料夾裡把骨架建起來（模式 0 建制）。規則本身在專案 AGENTS.md 的共用制度一節，衝突時以那裡為準。Triggers on 合併分支、併 main、接手、接棒、交棒、收工、換機器、同步進度、建制、導入這套制度、建立交接機制、幫我建 HANDOFF、新專案骨架、handoff、hand off、resume work、bootstrap project、set up handoff。
 ---
 
-<!-- source: src/kit v2026-12-18.2 — 權威版在範本，改這裡之前先改範本再同步各專案與全域副本 -->
+<!-- source: src/kit v2026-12-24.1 — 權威版在範本，改這裡之前先改範本再同步各專案與全域副本 -->
 
 # 交接與同步程序（參考檔入口）
 
@@ -37,7 +37,7 @@ description: 交接制度的參考檔（按需讀取，不是必讀）：接棒�
 - **使用者沒要求就不得自行交棒**：告一段落時自己判斷要不要 commit／push（C），不改 `↗`、不加次數。A5 開工標記與 C 中途安全點都不宣稱交棒。
 - **交棒時把半成品推到新分支**：推完要切回原持有開工標記的分支（例如 `main`），把那裡 `HANDOFF.md` 的「工作分支」寫成新分支、「工作中」改回 `無（已交棒）` 再推，下一棒才找得到。細節在 `mode-b.md` 的 B1。
 - **接棒時本機落後就先同步**：快轉成功後重讀 `HANDOFF.md`，再決定「未完成／下一步」的第 1 項；快轉前讀到的是舊版，照它做會重做或漏做。細節在 `mode-a-stop.md` 的 A1。
-- **模式檔與本檔同目錄**：專案有 `.bootstrap/handoff/` 就讀那裡（各工具 skill 目錄裡的 `SKILL.md` 只是指向它的指標），沒有就讀全域 `~/.claude/skills/handoff/`（Codex 是 `~/.codex/skills/handoff/`）。
+- **模式檔與本檔同目錄**：專案有 `.bootstrap/handoff/` 就讀那裡（各工具 skill 目錄裡的 `SKILL.md` 只是指向它的指標），沒有就讀全域 `~/.claude/skills/handoff/`（Codex 與 Antigravity 是 `~/.agents/skills/handoff/`）。
 - 要改、質疑或想繞過任何一條規則之前，先讀專案 `docs/rationale.md` 的「共用規則的理由」。`mode-a.md` 與 `mode-a-stop.md`、`mode-b.md`、`mode-0.md` 衝突時以後三者為準；`env.md` 只寫環境差異，不改變共用狀態的判讀；它們全部與 `AGENTS.md` 衝突時以 `AGENTS.md` 為準。
 
 ## 禁止的操作與停下來問的情況
@@ -52,4 +52,4 @@ description: 交接制度的參考檔（按需讀取，不是必讀）：接棒�
 
 ## session 命名（每則訊息都適用）
 
-格式、兩種狀態、何時改與交棒計數的規則在 `AGENTS.md` 共用規則的「session 命名」那一條，這裡不重寫，以免兩份各自演化。時間戳用開場 `[facts]` 第一行印的 `MM.DD.HH`。細則在 `mode-b.md` 的「session 命名細則」，交棒計數何時加一在同檔 B9；為什麼要改名在 `docs/rationale.md` 的共用規則 15。
+格式、兩種狀態、何時改與交棒計數的規則在 `AGENTS.md` 共用規則的「session 命名」那一條，這裡不重寫，以免兩份各自演化。時間戳用開場 `[facts]` 第一行印的 `MM.DD.HH`。那一條沒講到的情況（漏改名、舊標題沒次數、續聊）在 `mode-b.md` 的「session 命名細則」；為什麼要改名在 `docs/rationale.md` 的共用規則 15。
