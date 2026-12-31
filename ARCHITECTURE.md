@@ -28,7 +28,7 @@
 
 ## 共用結構
 
-<!-- 共用結構開始 source: src/kit v2026-12-24.1 — 到下方的結束標記為止由範本管理，是共用結構表的短表；專案只改標記外，要改這一段回範本改再同步 -->
+<!-- 共用結構開始 source: src/kit v2026-12-31 — 到下方的結束標記為止由範本管理，是共用結構表的短表；專案只改標記外，要改這一段回範本改再同步 -->
 每個專案都有的共用文件與機制。每份放什麼、不放什麼、怎麼寫、誰能寫，見 [`docs/doc-guide.md`](docs/doc-guide.md)。必備＝每個部署專案都有；條件式＝條件成立才建；選用＝專案自己決定。
 
 ### 文件
@@ -55,6 +55,7 @@
 |---|---|---|
 | `.bootstrap/hooks/git-freshness.sh` | 開場 hook：fetch 一次，印出時間、落後與領先、未提交檔數、origin 的「工作中」；只報事實，不下指示 | 必備 |
 | `.bootstrap/hooks/pre-push-handoff.sh` | push 前 hook：只接工具的指令前 hook，不加 git 原生 pre-push | 必備 |
+| `.bootstrap/hooks/handoff-turn.sh` | 接棒與交棒 hook（共用規則 14）：只接 Claude Code；使用者說「接棒」「交棒」時呼叫 `.bootstrap/handoff_turn.py`，其他訊息不輸出任何字 | 必備 |
 | `.bootstrap/hooks/codex-hook.cmd` | Codex 在 Windows 的啟動器 | 必備 |
 | `.claude/settings.json` | Claude Code 的 hook 接線與權限規則 | 必備 |
 | `.claude/settings.local.json` | 各機器本地設定 | 選用，不進 Git |
@@ -63,6 +64,7 @@
 | `.bootstrap/hooks/ag-wrap.sh` | Antigravity 事件與共用 hook 的格式轉換 | 必備 |
 | `.codex/rules/handoff.rules` | Codex 的執行規則：共用規則 6、7 寫得成指令開頭的禁止操作標 forbidden；只在專案的 `.codex/` 被信任時載入，只比指令開頭 | 必備 |
 | `.bootstrap/handoff.py` | 交接程式：接棒（驗證、寫開工標記）、中途提交、交棒（改回已交棒、填交接時間、驗證後提交與推送）的固定步驟一條指令做完；只做程式能確定的事，要判斷的留在下一列的 skill；不放寬共用規則的任何條件 | 必備 |
+| `.bootstrap/handoff_turn.py` | 上面那支接棒與交棒 hook 的程式：接棒跑完交接程式再交給模型寫回報，交棒先查好狀態並給步驟，還沒推上時擋下改名 | 必備 |
 | `.bootstrap/handoff/`（六個檔） | 交接程序的參考檔，按需讀取，不是制度成立的前提；不自帶寫入去處表，要提就連 `docs/doc-guide.md`；規則的理由與關鍵事故在 `docs/rationale.md` 的「共用規則的理由」段，skill 不另存理由與事故，做某一步要避開的錯誤寫成那一步旁的一句坑 | 必備部署，選讀 |
 | `.claude/skills/handoff/SKILL.md`、`.agents/skills/handoff/SKILL.md` | 給 Claude Code、Codex 與 Antigravity 的指標，指向上一列；description 由產生程式從權威版的 frontmatter 取得，驗證程式核對 | 必備 |
 | `.bootstrap/self-check/`（`SKILL.md`、`report.tmpl`） | 結構與文件自檢、覆核與記決定的參考檔及固定報告範本，按需讀取；使用者要求「自檢」或「覆核」時才執行（不自動、不排程），只報告不修 | 必備部署，選讀 |

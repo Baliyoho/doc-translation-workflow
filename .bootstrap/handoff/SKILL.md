@@ -3,7 +3,7 @@ name: handoff
 description: 交接制度的參考檔（按需讀取，不是必讀）：接棒時 git 狀態不正常（落後、領先、分岔、fetch 失敗、來源不明的未提交變更、別人的「工作中」標記）怎麼判讀與處理；交棒時 HANDOFF.md 怎麼覆寫、怎麼安全提交與 push；中途同步；在還沒有這套制度的資料夾裡把骨架建起來（模式 0 建制）。規則本身在專案 AGENTS.md 的共用制度一節，衝突時以那裡為準。Triggers on 合併分支、併 main、接手、接棒、交棒、收工、換機器、同步進度、建制、導入這套制度、建立交接機制、幫我建 HANDOFF、新專案骨架、handoff、hand off、resume work、bootstrap project、set up handoff。
 ---
 
-<!-- source: src/kit v2026-12-24.1 — 權威版在範本，改這裡之前先改範本再同步各專案與全域副本 -->
+<!-- source: src/kit v2026-12-31 — 權威版在範本，改這裡之前先改範本再同步各專案與全域副本 -->
 
 # 交接與同步程序（參考檔入口）
 
@@ -30,7 +30,7 @@ description: 交接制度的參考檔（按需讀取，不是必讀）：接棒�
 |---|---|---|
 | 這個資料夾還沒有這套制度，使用者要求建起來 | **0 建制** | `mode-0.md` |
 | 接棒、續作、換機器；已交棒後又要改檔 | **A 接棒** | `mode-a.md`（正常路徑，跑 `.bootstrap/handoff.py takeover`）；開場 `[facts]` 有不正常的值讀 `mode-a-stop.md` |
-| **使用者要求**交棒／收工／換人接手 | **B 交棒** | `mode-b.md`（要判斷的部分；提交與推送跑 `.bootstrap/handoff.py handoff`） |
+| **使用者要求**交棒／收工／換人接手 | **B 交棒** | 正常照 hook 或 `takeover` 印的步驟；停下或有沒做完的工作讀 `mode-b.md` |
 | 工作告一段落；想拉最新或推一個安全點 | **C 同步** | `mode-b.md` 的 C 節 |
 | 開場沒有 `[facts]`；在 Codex 或 Windows 上：指令跑得久、hook 接線有改、Git 寫不進 `.git` | 任何模式 | `env.md`（依工具、依平台各讀一節） |
 

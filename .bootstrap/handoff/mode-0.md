@@ -1,4 +1,4 @@
-<!-- source: src/kit v2026-12-24.1 — 權威版在範本，改這裡之前先改範本再同步各專案與全域副本 -->
+<!-- source: src/kit v2026-12-31 — 權威版在範本，改這裡之前先改範本再同步各專案與全域副本 -->
 
 # 模式 0：建制
 
@@ -146,6 +146,7 @@ gh repo create <owner>/<repo> --private --source=. --remote=origin --push
 - [ ] `ARCHITECTURE.md` 存在且有「最後更新」標頭（`check_system.py` 會擋），「專案本體」那節寫的是**實況**——還沒有程式碼就照實寫，不要先畫一個想像中的架構
 - [ ] 在 Claude Code 打 `/handoff` 看得到這個 skill
 - [ ] pre-push hook 會放行無關指令：`echo '{"tool_input":{"command":"git status"}}' | bash .bootstrap/hooks/pre-push-handoff.sh; echo $?` → `0`
+- [ ] 接棒交棒 hook 不吵無關的對話：`echo '{"prompt":"今天天氣"}' | bash .bootstrap/hooks/handoff-turn.sh prompt; echo $?` → 只印 `0`
 - [ ] `git log --stat -1` 確認第一個 commit **沒有**含憑證或運行資料
 - [ ] 關掉 session 重開一次，確認 hook 在對話開頭自動跑
 

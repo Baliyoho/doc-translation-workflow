@@ -2,12 +2,12 @@
 # -*- coding: utf-8 -*-
 """接棒、中途提交與交棒的機械步驟，一條指令做完（交接程序的正常路徑）。
 
-source: src/kit v2026-12-24.1 — 權威版在範本，改這裡之前先改範本再同步各專案。
+source: src/kit v2026-12-31 — 權威版在範本，改這裡之前先改範本再同步各專案。
 
 用法（在專案裡任何位置都可以；沒有 python 就用 python3）：
   python -X utf8 .bootstrap/handoff.py takeover [--claim "機器 ／ 工具 ／ session 名" [-m 訊息]]
   python -X utf8 .bootstrap/handoff.py commit --claim "機器 ／ 工具 ／ session 名" -m "訊息" 檔案 [檔案 ...]
-  python -X utf8 .bootstrap/handoff.py handoff --claim "機器 ／ 工具 ／ session 名" -m "訊息" [檔案 ...]
+  python -X utf8 .bootstrap/handoff.py handoff --claim "機器 ／ 工具 ／ session 名" -m "訊息" [--edit -] [檔案 ...]
 
 -m 可以給多次，每個一段；也可以改用 -F 檔案（-F - 從標準輸入讀），兩種只能用一種。
 
@@ -16,16 +16,23 @@ source: src/kit v2026-12-24.1 — 權威版在範本，改這裡之前先改範�
 
 takeover：fetch 一次，印 git 狀態與 origin 上的 HANDOFF.md 全文。本機跟 origin 一致、工作樹乾淨、站在
   「工作分支」上時，跑 tools/verify_state.py 與 tools/check_system.py（只記錄不修，共用規則 3），結束碼取兩者較差的。
+  跑 verify_state.py 時帶環境變數 VERIFY_STATE_REUSE=1：測試很久的專案可以讓它在程式沒改時沿用上次的完整結果；
+  範本的 verify_state.py 不理會它，一律完整跑。交棒不帶。
   不加 --claim 只讀，不寫檔。git 狀態不正常、fetch 失敗或分支不對是 3，這時不驗證也不寫標記，判讀見
   handoff skill 的 mode-a-stop.md。
-  --claim：驗證跑完（不論結果）且 origin 上的「工作中」是「無（已交棒）」時，把那一行改成開工標記，只提交
+  --claim：先把本機帶到該做事的地方。工作樹乾淨、沒有領先、origin 上的「工作中」是空的時候，換到「工作分支」寫的分支、
+  離開已完全併入預設分支的分支、快轉到 origin（只用 git switch 與 merge --ff-only），再用快轉後的程式從頭跑一次；
+  換不過去就停。其他情形不動，照上面停下。
+  驗證跑完（不論結果）且 origin 上的「工作中」是「無（已交棒）」時，把那一行改成開工標記，只提交
   HANDOFF.md；push 前再 fetch，origin 跟剛才不同就停。origin 上已是同一身分就不重寫；是別人就停、不寫。
+  寫成功後印交棒步驟，之後使用者說交棒就照它做（共用規則 14）。--hook 由接棒的 hook（handoff_turn.py）用：步驟由 hook 給，這裡不印。
 commit：中途提交。fetch 確認本機不落後、origin 上的「工作中」是 --claim 的身分；逐檔 git add 指定的檔，staged
   裡有沒指定的檔就停；git diff --cached --check 與 tools/check_system.py --staged 都過才 commit，再 push 到 origin
   同名分支（不 force），fetch 後印 origin 的「工作中」。任何一步失敗就停在那裡，不 reset、不 force、不 stash。
-handoff：交棒提交。其他欄位由呼叫者先逐欄改好（共用規則 13）；本程式把「工作中」改回「無（已交棒）」、交接時間
+handoff：交棒提交。其他欄位由呼叫者逐欄改好（共用規則 13），或用 --edit 給改法（檔名，- 是標準輸入；格式見 apply_edits），
+  有一條對不上就整批不套用；本程式把「工作中」改回「無（已交棒）」、交接時間
   改成當下，跑 tools/verify_state.py（結果寫進 HANDOFF.md，不擋）與 tools/check_system.py --staged（不過就不提交），
-  寫完結果再跑一次 --staged，過了才 commit 與 push。HANDOFF.md 太大、沒留空間給下一棒的開工標記就停、不改檔。
+  寫完結果再跑一次 --staged，過了才 commit 與 push。HANDOFF.md 太大、太多行、沒留空間給下一棒的開工標記就停，除了 --edit 的改法不改別的。
   push 失敗後重跑同一行：本機的交棒 commit 還沒推上、工作樹乾淨、origin 上仍是自己，就只重推，不另提交。
 同一個資料夾一次只讓一支會寫檔的（takeover --claim、commit、handoff）跑，另一支停下、什麼都不改。這只管程式跑的那幾秒，
   跟「工作中」標記無關：標記仍是給人看的訊號，不是鎖。
@@ -34,8 +41,10 @@ handoff：交棒提交。其他欄位由呼叫者先逐欄改好（共用規則 
 import argparse
 import datetime
 import errno
+import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
@@ -49,8 +58,35 @@ VERIFIED = '- 交棒提交的驗證（`handoff` 自動填，不手寫）：'
 # 跟 tools/check_system.py 的 HANDOFF_MAX_BYTES 同一個數字。交棒時留空間給下一棒寫開工標記與本程式寫驗證結果。
 HANDOFF_MAX_BYTES = 10 * 1024
 HANDOFF_RESERVE = 400
+HANDOFF_MAX_LINES = 80          # 同上，跟 tools/check_system.py 同一個數字
+REUSE = 'VERIFY_STATE_REUSE'
+SETTLED = 'HANDOFF_SETTLED'     # 接棒換過分支或快轉過、正在重跑；一次接棒只換一次，不來回跳
+rerun = False                   # main() 讀完就從環境拿掉，免得傳進專案的驗證程式
 PLATFORMS = {'darwin': 'macOS', 'win32': 'Windows', 'linux': 'Linux'}
 NEXT_CLAIM = '[next] 開工標記已推上：改 session 名（共用規則 15）跟接棒回報同一次送出'
+CLAIMED = '[claim] 開工標記已推上'
+REPORT = ('回報寫給沒看過 HANDOFF.md 的人，800 字以內：現況、驗證判定（沿用的要寫明沿用哪一次）、跟快照不同的地方、下一步、等使用者決定的事；'
+          '這次才發現證據不足的逐項寫，快照本來就列的未驗證寫項數並連到 HANDOFF.md。沒有不一致就不必再查別的檔。')
+EDIT_FORM = '''@@ 換 <那一行的開頭，夠認出唯一一行就好>
+<新的整行，可以多行>
+@@ 刪 <那一行的開頭>
+@@ 加 <那一行的開頭；新內容插在它後面>
+<新的行>
+@@ 改 <全文只出現一次的字串>
+<換成的字串>
+EDIT'''
+EDIT_RULES = (
+    '逐欄核對、改成當下狀態：做完的待辦與過時的刪掉，不寫經過與 commit hash；驗證只寫實際跑過的，沒跑的列「未驗證」；'
+    '等使用者決定或要使用者給的事都要有，寫明在等使用者；repo 外成果寫位置與待辦。「工作中」、交接時間、「交棒提交的驗證」由程式改。')
+POWERSHELL = ('   PowerShell 沒有 <<\'EDIT\'：把改法（不含最後的 EDIT）存成專案外的 UTF-8 檔，改用 --edit <那個檔>。\n'
+              if sys.platform == 'win32' else '')
+HANDOFF_STEPS = '''[handoff-steps] 使用者要求交棒時照這三步，不必再讀別的檔（共用規則 14）；程式停下、或有沒做完的工作要收，才讀 .bootstrap/handoff/mode-b.md：
+1. 今天學到的先寫進該放的維護文件，接著一條指令做完：
+{python} -X utf8 .bootstrap/handoff.py handoff --claim "{claim}" -m "chore: 交棒，<一句話>" --edit - [其他檔] <<'EDIT'
+{form}
+{powershell}   {rules}上限 {rows} 行、{limit} 位元組。
+2. 印出 push 成功後，改 session 名：↗、已交棒、次數加 1（工具不能改名就跳過）。
+3. 回報 5 行內：結果、驗證、分支與 commit、接手最容易搞砸的一件事、session：<標題>。'''
 NEXT_HANDOFF = '[next] push 成功：照共用規則 15 把 session 名改成 ↗、交棒次數加 1，跟交棒回報同一次送出'
 
 
@@ -72,13 +108,23 @@ def state():
     if git('fetch', '--quiet', 'origin').returncode:
         print('[git] fetch origin 失敗：不知道本機是不是最新')
         return None
-    counts = git('rev-list', '--left-right', '--count', 'origin/%s...HEAD' % branch)
-    if counts.returncode:
+    counts = left_right(branch)
+    if counts is None:
         print('[git] origin 上沒有分支 %s' % branch)
         return None
-    behind, ahead = (int(n) for n in counts.stdout.split())
+    behind, ahead = counts
     dirty = [line for line in git('status', '--porcelain', '--untracked-files=all').stdout.splitlines() if line]
     return branch, behind, ahead, dirty
+
+
+def left_right(branch):
+    """→ (本機落後, 領先)，跟 origin 同名分支比；origin 上沒有這條分支回傳 None。"""
+    counts = git('rev-list', '--left-right', '--count', 'origin/%s...HEAD' % branch)
+    return None if counts.returncode else tuple(int(n) for n in counts.stdout.split())
+
+
+def interpreter():
+    return 'python3' if shutil.which('python3') and sys.platform != 'win32' else 'python'
 
 
 def busy_lines(text):
@@ -92,6 +138,10 @@ def origin_text(branch):
 def field(line):
     """「- **工作中**：值」→ 值（去頭尾空白）。"""
     return line.partition('：')[2].strip()
+
+
+def origin_busy(branch):
+    return busy_lines(origin_text(branch))
 
 
 def is_free(lines):
@@ -131,14 +181,15 @@ def stamp_now():
     return when, offset[:3] if offset.endswith('00') else offset[:3] + ':' + offset[3:]
 
 
-def run_check(name, *extra):
-    """跑專案的一支驗證程式 → (結束碼, 判定那一行)。沒有這支就算未驗證（1）。"""
+def run_check(name, *extra, reuse=False):
+    """跑專案的一支驗證程式 → (結束碼, 判定那一行)。沒有這支就算未驗證（1）。reuse：准它沿用上次的完整結果。"""
     path = ROOT / name
     if not path.exists():
         print('[verify] 沒有 %s：這一項未驗證' % name)
         return 1, '沒有 %s' % name
+    env = {key: value for key, value in os.environ.items() if key != REUSE}
     done = subprocess.run([sys.executable, '-X', 'utf8', name, *extra], cwd=ROOT, capture_output=True, text=True,
-                          encoding='utf-8', errors='replace')
+                          encoding='utf-8', errors='replace', env=dict(env, **{REUSE: '1'}) if reuse else env)
     kept = [line for line in done.stdout.splitlines() if line.strip()]
     print('\n'.join(kept))
     if done.stderr.strip():
@@ -162,6 +213,64 @@ def work_branch(text):
     return name.group(1).split('@')[0].strip() if name else None
 
 
+def default_branch():
+    """origin 的預設分支名；本機沒記就當 main。"""
+    done = git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
+    return done.stdout.strip().partition('/')[2] or 'main'
+
+
+def after_merge(branch, main):
+    """branch 已完全併進預設分支時該去哪條（預設分支的「工作分支」，寫「無」就是預設分支）；還沒併、預設分支指定的
+    就是 branch、或讀不到它的 HANDOFF.md 時回傳 None。留在併完的分支上接棒，標記等於沒佔住預設分支。
+    跟預設分支停在同一個 commit 時也換：剛開的分支要先寫進「工作分支」才會留著。"""
+    if branch == main or git('merge-base', '--is-ancestor', 'origin/' + branch, 'origin/' + main).returncode:
+        return None
+    text = origin_text(main)
+    target = work_branch(text) or main
+    return None if not text or target == branch else target
+
+
+def settle(branch, behind, ahead, dirty):
+    """接棒（--claim）前把本機帶到該做事的地方：換到「工作分支」、離開已併入預設分支的分支、快轉到 origin。
+    → 動過沒有；該換卻換不過去回傳 None。
+
+    只在工作樹乾淨、沒有領先、origin 上的「工作中」是空的時候動，不會弄丟東西；其他情形留給 takeover 照舊停下。"""
+    if dirty or ahead or not is_free(origin_busy(branch)):
+        return False
+    moved, why, wanted = False, 'HANDOFF.md 的「工作分支」', work_branch(origin_text(branch))
+    if wanted in (None, branch):
+        main = default_branch()
+        target = after_merge(branch, main)
+        if target == main and not is_free(origin_busy(main)):
+            print('[branch] 停：%s 已併入 %s，該在 %s 接棒，但它的「工作中」不是「%s」（%s）；沒換分支，沒寫開工標記'
+                  % (branch, main, main, FREE, describe(origin_busy(main))))
+            return None
+        if target:
+            wanted, why = target, '%s 已併入 %s' % (branch, main)
+    if wanted and wanted != branch:
+        if rerun:
+            print('[branch] 停：已經換到 %s，它的 HANDOFF.md 又把「工作分支」寫成 %s；沒寫開工標記' % (branch, wanted))
+            return None
+        switched = git('switch', '--quiet', wanted)
+        if switched.returncode:
+            print('[branch] 停：該換到 %s（%s），git switch %s 失敗：%s；沒寫開工標記'
+                  % (wanted, why, wanted, switched.stderr.strip()))
+            return None
+        print('[branch] 已從 %s 換到 %s（%s）' % (branch, wanted, why))
+        branch, moved = wanted, True
+        counts = left_right(branch)
+        if counts is None:
+            print('[branch] 停：origin 上沒有分支 %s；沒寫開工標記' % branch)
+            return None
+        behind, ahead = counts
+    if behind and not ahead and is_free(origin_busy(branch)):
+        news = out('log', '--oneline', '-10', 'HEAD..origin/' + branch)
+        out('merge', '--ff-only', '--quiet', 'origin/' + branch)
+        print('[git] 本機原本落後 %d 個 commit，已快轉：\n%s' % (behind, news))
+        moved = True
+    return moved
+
+
 def takeover(args):
     mine = identity(args.claim) if args.claim is not None else None
     if args.claim is not None and mine is None:
@@ -170,6 +279,14 @@ def takeover(args):
     if now is None:
         return STOP
     branch, behind, ahead, dirty = now
+    if mine is not None:
+        moved = settle(branch, behind, ahead, dirty)
+        if moved is None:
+            return STOP
+        if moved:       # 快轉後這支程式與驗證程式都可能換了版本，用新的從頭跑
+            sys.stdout.flush()
+            return subprocess.run([sys.executable, '-X', 'utf8', __file__, *sys.argv[1:]], cwd=ROOT,
+                                  env=dict(os.environ, **{SETTLED: '1'})).returncode
     seen = out('rev-parse', 'origin/' + branch)
     print('[git] 分支 %s；本機落後 origin %d 個 commit、領先 %d 個；HEAD %s，origin %s' % (
         branch, behind, ahead, out('rev-parse', '--short', 'HEAD'), seen[:7]))
@@ -192,7 +309,7 @@ def takeover(args):
     if command and VERIFY_STATE not in command[0]:
         print('[verify] HANDOFF.md 的驗證指令不是 %s：除了下面兩項，照它另外跑一次（共用規則 3）：%s'
               % (VERIFY_STATE, field(command[0])))
-    code = worst(run_check(VERIFY_STATE)[0], run_check(CHECK_SYSTEM, '--quiet')[0])
+    code = worst(run_check(VERIFY_STATE, reuse=True)[0], run_check(CHECK_SYSTEM, '--quiet')[0])
     if mine is None:
         return code
     busy = busy_lines(text)
@@ -226,7 +343,13 @@ def takeover(args):
     if pushed:
         print('[claim] push 沒成功就不是「已標記」：問使用者要不要在沒有標記保護的狀態下繼續')
         return pushed
+    if args.hook:
+        print(CLAIMED)
+        return code
     print(NEXT_CLAIM)
+    print('[next] ' + REPORT)
+    print(HANDOFF_STEPS.format(python=interpreter(), claim=' ／ '.join(mine), form=EDIT_FORM, rules=EDIT_RULES,
+                               powershell=POWERSHELL, rows=HANDOFF_MAX_LINES, limit=HANDOFF_MAX_BYTES - HANDOFF_RESERVE))
     return code
 
 
@@ -289,7 +412,54 @@ def commit(args):
     return commit_staged(message) or push_and_confirm(branch, mine)
 
 
+EDIT = re.compile(r'^@@ (換|刪|加|改) (.+)$')
+
+
+def apply_edits(text, script):
+    """照 script 改 text；→ (改好的全文, 問題清單)。有問題時全文不能用。
+
+    一條改法一個「@@ 動作 對象」，下面到下一個 @@ 為止是新內容：換＝整行換掉、刪＝整行刪掉、加＝插在那一行後面，
+    對象是那一行的開頭；改＝換掉一段字串，對象是那段字串。對象都要剛好對到一處：對錯行會改掉別的事，寧可停。
+    只給行的開頭是為了少寫字，HANDOFF.md 的一行常有兩三百字。"""
+    steps, problems = [], []
+    for line in script.replace('\r\n', '\n').split('\n'):
+        found = EDIT.match(line)
+        if found:
+            steps.append((found.group(1), found.group(2).rstrip(), []))
+        elif line.startswith('@@'):
+            problems.append('看不懂「%s」' % line)
+        elif steps:
+            steps[-1][2].append(line)
+        elif line.strip():
+            problems.append('第一個 @@ 之前有內容「%s」' % line[:40])
+    if not steps:
+        problems.append('沒有任何改法')
+    for action, target, body in steps:
+        while body and not body[-1].strip():
+            body.pop()
+        if action in '換加' and not body or action == '刪' and body:
+            problems.append('「%s %s」%s新內容' % (action, target[:40], '不該有' if body else '沒有'))
+            continue
+        if action == '改':
+            hits = text.count(target)
+            if hits == 1:
+                text = text.replace(target, '\n'.join(body), 1)
+        else:
+            lines = text.split('\n')
+            rows = [i for i, line in enumerate(lines) if line.startswith(target)]
+            hits = len(rows)
+            if hits == 1:
+                keep = lines[rows[0]:rows[0] + 1] if action == '加' else []
+                lines[rows[0]:rows[0] + 1] = keep + body
+                text = '\n'.join(lines)
+        if hits != 1:
+            problems.append('「%s %s」對到 %d 處，要剛好 1 處' % (action, target[:40], hits))
+    return text, problems
+
+
 def handoff(args):
+    if args.edit == '-' and args.F == ['-']:
+        raise SystemExit('--edit - 跟 -F - 不能一起用：標準輸入只有一份；沒有改任何東西')
     message = read_message(args)
     got = ready(args, '交棒')
     if isinstance(got, int):
@@ -303,7 +473,15 @@ def handoff(args):
     if refuse_missing(args.files):      # 要在改 HANDOFF.md 之前查
         return STOP
     path = ROOT / HANDOFF
-    lines = path.read_text(encoding='utf-8').split('\n')
+    text = path.read_text(encoding='utf-8')
+    if args.edit is not None:
+        script = sys.stdin.read() if args.edit == '-' else pathlib.Path(args.edit).read_text(encoding='utf-8-sig')
+        text, problems = apply_edits(text, script)
+        if problems:
+            print('[edit] 沒交棒：--edit 有 %d 條不能用，整批沒套用，沒有改任何東西：\n%s'
+                  % (len(problems), '\n'.join('  - ' + one for one in problems)))
+            return STOP
+    lines = text.split('\n')
     local = [i for i, line in enumerate(lines) if '**工作中**' in line]
     stamps = [i for i, line in enumerate(lines) if line.startswith('- **交接時間**：')]
     if len(local) != 1 or len(stamps) != 1:
@@ -312,10 +490,20 @@ def handoff(args):
     line = lines[local[0]]
     freed = line[:line.index('：') + 1] + FREE
     size = len('\n'.join(lines).replace(line, freed, 1).encode('utf-8'))
+    # 制度檢查也會擋行數，但那要等專案的測試跑完；驗證結果那一行還沒有的話，等一下會多一行。
+    rows = len(text.splitlines()) + (not any(one.startswith(VERIFIED) for one in lines))
+    over = []
     if size > HANDOFF_MAX_BYTES - HANDOFF_RESERVE:
-        print('[handoff] 沒交棒：%s 有 %d 位元組，交棒時最多 %d（上限 %d，留 %d 給下一棒的開工標記與驗證結果）；'
-              '先精簡再重跑，沒有改任何東西' % (HANDOFF, size, HANDOFF_MAX_BYTES - HANDOFF_RESERVE,
-                                               HANDOFF_MAX_BYTES, HANDOFF_RESERVE))
+        over.append('有 %d 位元組，交棒時最多 %d（上限 %d，留 %d 給下一棒的開工標記與驗證結果）' % (
+            size, HANDOFF_MAX_BYTES - HANDOFF_RESERVE, HANDOFF_MAX_BYTES, HANDOFF_RESERVE))
+    if rows > HANDOFF_MAX_LINES:
+        over.append('有 %d 行（含驗證結果那一行），超過 %d' % (rows, HANDOFF_MAX_LINES))
+    if over:
+        if args.edit is not None:       # 改法留著，重跑時只要再給刪減的那幾條，不必整批重寫
+            path.write_text(text, encoding='utf-8', newline='\n')
+        print('[handoff] 沒交棒：%s %s；%s' % (HANDOFF, '、'.join(over), (
+            '--edit 已套用到本機，重跑同一行，--edit 只給要再刪減的' if args.edit is not None
+            else '先精簡再重跑，沒有改任何東西')))
         return STOP
     when, offset = stamp_now()
     lines[local[0]] = freed
@@ -349,7 +537,7 @@ def handoff(args):
 
 
 def failed_handoff(code):
-    print('[handoff] 沒交棒完成：%s 的改動留在本機，照上面的原因處理後重跑'
+    print('[handoff] 沒交棒完成：%s 的改動留在本機，照上面的原因處理後重跑（--edit 給過的不要再給）'
           '（push 失敗時交棒 commit 也留在本機，重跑同一行會直接重推它，不另提交）' % HANDOFF)
     return code
 
@@ -533,15 +721,21 @@ def main():
     t = sub.add_parser('takeover')
     t.add_argument('--claim', help='把 origin 上空著的「工作中」寫成這個身分並 push（機器 ／ 工具 ／ session 名）')
     t.add_argument('-m', action='append', help='開工標記的 commit 訊息，可給多次')
+    t.add_argument('--hook', action='store_true', help='由接棒的 hook 呼叫：不印改名、回報與交棒步驟')
     for name in ('commit', 'handoff'):
         p = sub.add_parser(name)
         p.add_argument('--claim', required=True, help='本 session 開工時寫的身分；跟 origin 上的「工作中」不同就停')
         p.add_argument('-m', action='append', help='commit 訊息，可給多次，每個一段')
         p.add_argument('-F', action='append', help='從檔案讀 commit 訊息；- 是標準輸入')
+        if name == 'handoff':
+            p.add_argument('--edit', help='套用到 HANDOFF.md 的改法：檔名，或 - 表示標準輸入')
         p.add_argument('files', nargs='+' if name == 'commit' else '*')
     args = parser.parse_args()
+    global rerun
+    rerun = bool(os.environ.pop(SETTLED, None))
     lock = None
-    if args.cmd != 'takeover' or args.claim is not None:        # 只讀的接棒不寫檔，不必等
+    # 只讀的接棒不寫檔，不必等；換過分支後重跑的那支，鎖還在叫它的那支手上。
+    if (args.cmd != 'takeover' or args.claim is not None) and not rerun:
         free, lock = hold_folder()
         if not free:
             return STOP
