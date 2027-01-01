@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """接棒與交棒用最少的模型回話做完（共用規則 14）。由 .bootstrap/hooks/handoff-turn.sh 呼叫，只接在 Claude Code。
 
-source: src/kit v2026-12-31 — 權威版在範本，改這裡之前先改範本再同步各專案。
+source: src/kit v2027-01-01 — 權威版在範本，改這裡之前先改範本再同步各專案。
 
 stdin 是 Claude Code 的 hook JSON，stdout 是 hook 的回答；跟接棒、交棒無關時什麼都不印。
 每多回一次話就重讀整段對話，所以把不需要判斷的步驟搬到模型回話之前與之後；實際動作都交給 .bootstrap/handoff.py。
@@ -319,6 +319,11 @@ def squeezed(data, claim, room):
     return text
 
 
+def room(now, target, unit):
+    """離目標還有多少；超過就說至少要刪多少。"""
+    return '還能加 %d %s' % (target - now, unit) if now <= target else '至少要刪 %d %s，新寫的另外抵掉' % (now - target, unit)
+
+
 def handoff(data, alone):
     with contextlib.redirect_stdout(sys.stderr):      # 它會印原因，不能混進 hook 的 JSON
         now = rh.state()
@@ -348,18 +353,16 @@ def handoff(data, alone):
     else:
         whose = 'hook 沒有本 session 的接棒紀錄，先確認是你在這段對話裡推上的；不是就停下來'
     text = (ROOT / 'HANDOFF.md').read_text(encoding='utf-8')
-    limit = rh.HANDOFF_MAX_BYTES - rh.HANDOFF_RESERVE
     size = len((text.replace(held, rh.FREE, 1) if held else text).encode('utf-8'))
-    room = '還能加 %d' % (limit - size) if size <= limit else '已超過 %d，要先刪掉這麼多' % (size - limit)
-    rows = rh.HANDOFF_MAX_LINES - len(text.splitlines())
-    room += '；行數上限 %d，%s' % (rh.HANDOFF_MAX_LINES, '還能加 %d 行' % rows if rows >= 0 else '已超過 %d 行' % -rows)
+    rows = len(text.splitlines())
     title = done_title(data.get('session_title'), 0 if free else 1)
     head = '\n'.join([
         '[交棒] hook 已 fetch：分支 %s；本機落後 origin %d 個 commit、領先 %d 個；未提交或未追蹤 %d 個檔%s' % (
             branch, behind, ahead, len(dirty), ('：' + '；'.join(dirty[:10])) if dirty else ''),
         'origin 上的「工作中」：%s（%s）' % (held or '讀不到剛好一行', whose),
-        'HANDOFF.md 交棒時 %d 位元組，上限 %d：%s（一個中文字 3 位元組；超過會停下，多跑一趟，所以刪的要比加的多）' % (
-            size, limit, room),
+        'HANDOFF.md 交棒時 %d 位元組、%d 行；這次寫到 %d 位元組、%d 行以內：%s；%s（一個中文字 3 位元組；超過 %d 位元組或 %d 行會退回，多跑一趟）' % (
+            size, rows, rh.HANDOFF_TARGET_BYTES, rh.HANDOFF_TARGET_LINES, room(size, rh.HANDOFF_TARGET_BYTES, '位元組'),
+            room(rows, rh.HANDOFF_TARGET_LINES, '行'), rh.HANDOFF_MAX_BYTES - rh.HANDOFF_RESERVE, rh.HANDOFF_MAX_LINES),
         (READ_ONLY if free else STEPS).format(title=title, claim=claim, rename=RENAME,
                                              python=rh.interpreter(), form=rh.EDIT_FORM, rules=rh.EDIT_RULES, powershell=rh.POWERSHELL)])
     if alone:
@@ -368,6 +371,9 @@ def handoff(data, alone):
     body = '以下是本機 HANDOFF.md 現在的全文：\n' + text
     if parts:
         head += squeezed(data, claim, max(1500, LIMIT - len(head) - len(body)))
+    heavy = '' if free else rh.heavy_lines(text)
+    if len(head) + len(heavy) + len(body) <= LIMIT:     # 放不下就不列：全文與步驟比較要緊
+        head += heavy
     return context('UserPromptSubmit', fit(head, body, 'HANDOFF.md'))
 
 

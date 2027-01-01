@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """接棒、中途提交與交棒的機械步驟，一條指令做完（交接程序的正常路徑）。
 
-source: src/kit v2026-12-31 — 權威版在範本，改這裡之前先改範本再同步各專案。
+source: src/kit v2027-01-01 — 權威版在範本，改這裡之前先改範本再同步各專案。
 
 用法（在專案裡任何位置都可以；沒有 python 就用 python3）：
   python -X utf8 .bootstrap/handoff.py takeover [--claim "機器 ／ 工具 ／ session 名" [-m 訊息]]
@@ -17,7 +17,7 @@ source: src/kit v2026-12-31 — 權威版在範本，改這裡之前先改範本
 takeover：fetch 一次，印 git 狀態與 origin 上的 HANDOFF.md 全文。本機跟 origin 一致、工作樹乾淨、站在
   「工作分支」上時，跑 tools/verify_state.py 與 tools/check_system.py（只記錄不修，共用規則 3），結束碼取兩者較差的。
   跑 verify_state.py 時帶環境變數 VERIFY_STATE_REUSE=1：測試很久的專案可以讓它在程式沒改時沿用上次的完整結果；
-  範本的 verify_state.py 不理會它，一律完整跑。交棒不帶。
+  範本的 verify_state.py 不理會它，一律完整跑。交棒也帶。
   不加 --claim 只讀，不寫檔。git 狀態不正常、fetch 失敗或分支不對是 3，這時不驗證也不寫標記，判讀見
   handoff skill 的 mode-a-stop.md。
   --claim：先把本機帶到該做事的地方。工作樹乾淨、沒有領先、origin 上的「工作中」是空的時候，換到「工作分支」寫的分支、
@@ -31,7 +31,7 @@ commit：中途提交。fetch 確認本機不落後、origin 上的「工作中�
   同名分支（不 force），fetch 後印 origin 的「工作中」。任何一步失敗就停在那裡，不 reset、不 force、不 stash。
 handoff：交棒提交。其他欄位由呼叫者逐欄改好（共用規則 13），或用 --edit 給改法（檔名，- 是標準輸入；格式見 apply_edits），
   有一條對不上就整批不套用；本程式把「工作中」改回「無（已交棒）」、交接時間
-  改成當下，跑 tools/verify_state.py（結果寫進 HANDOFF.md，不擋）與 tools/check_system.py --staged（不過就不提交），
+  改成當下，先跑 tools/check_system.py --staged（不過就不提交），再跑 tools/verify_state.py（結果寫進 HANDOFF.md，不擋），
   寫完結果再跑一次 --staged，過了才 commit 與 push。HANDOFF.md 太大、太多行、沒留空間給下一棒的開工標記就停，除了 --edit 的改法不改別的。
   push 失敗後重跑同一行：本機的交棒 commit 還沒推上、工作樹乾淨、origin 上仍是自己，就只重推，不另提交。
 同一個資料夾一次只讓一支會寫檔的（takeover --claim、commit、handoff）跑，另一支停下、什麼都不改。這只管程式跑的那幾秒，
@@ -59,13 +59,19 @@ VERIFIED = '- 交棒提交的驗證（`handoff` 自動填，不手寫）：'
 HANDOFF_MAX_BYTES = 10 * 1024
 HANDOFF_RESERVE = 400
 HANDOFF_MAX_LINES = 80          # 同上，跟 tools/check_system.py 同一個數字
+# 叫模型寫到這裡為止，超過上面的上限才退回；中間留給它估不準的新內容（2026-12 的 26 次退回，第一次最多超出 639）。
+HANDOFF_TARGET_BYTES = 9000
+HANDOFF_TARGET_LINES = 75
+HEAVY_MARGIN = 1000             # 離目標多近才列出較大的行
+HEAVY_LINE = 150                # 多大的行才列
+HEAVY_HEAD = 12                 # 列出的開頭至少幾個字；對到別行就加長
 REUSE = 'VERIFY_STATE_REUSE'
 SETTLED = 'HANDOFF_SETTLED'     # 接棒換過分支或快轉過、正在重跑；一次接棒只換一次，不來回跳
 rerun = False                   # main() 讀完就從環境拿掉，免得傳進專案的驗證程式
 PLATFORMS = {'darwin': 'macOS', 'win32': 'Windows', 'linux': 'Linux'}
 NEXT_CLAIM = '[next] 開工標記已推上：改 session 名（共用規則 15）跟接棒回報同一次送出'
 CLAIMED = '[claim] 開工標記已推上'
-REPORT = ('回報寫給沒看過 HANDOFF.md 的人，800 字以內：現況、驗證判定（沿用的要寫明沿用哪一次）、跟快照不同的地方、下一步、等使用者決定的事；'
+REPORT = ('回報寫給沒看過 HANDOFF.md 的人，400 字以內，細節連到 HANDOFF.md：現況、驗證判定（沿用的要寫明沿用哪一次）、跟快照不同的地方、下一步、等使用者決定的事；'
           '這次才發現證據不足的逐項寫，快照本來就列的未驗證寫項數並連到 HANDOFF.md。沒有不一致就不必再查別的檔。')
 EDIT_FORM = '''@@ 換 <那一行的開頭，夠認出唯一一行就好>
 <新的整行，可以多行>
@@ -84,7 +90,7 @@ HANDOFF_STEPS = '''[handoff-steps] 使用者要求交棒時照這三步，不必
 1. 今天學到的先寫進該放的維護文件，接著一條指令做完：
 {python} -X utf8 .bootstrap/handoff.py handoff --claim "{claim}" -m "chore: 交棒，<一句話>" --edit - [其他檔] <<'EDIT'
 {form}
-{powershell}   {rules}上限 {rows} 行、{limit} 位元組。
+{powershell}   {rules}寫到 {rows} 行、{limit} 位元組以內（一個中文字 3 位元組）；超過 {most_rows} 行或 {most} 位元組會退回。
 2. 印出 push 成功後，改 session 名：↗、已交棒、次數加 1（工具不能改名就跳過）。
 3. 回報 5 行內：結果、驗證、分支與 commit、接手最容易搞砸的一件事、session：<標題>。'''
 NEXT_HANDOFF = '[next] push 成功：照共用規則 15 把 session 名改成 ↗、交棒次數加 1，跟交棒回報同一次送出'
@@ -349,7 +355,8 @@ def takeover(args):
     print(NEXT_CLAIM)
     print('[next] ' + REPORT)
     print(HANDOFF_STEPS.format(python=interpreter(), claim=' ／ '.join(mine), form=EDIT_FORM, rules=EDIT_RULES,
-                               powershell=POWERSHELL, rows=HANDOFF_MAX_LINES, limit=HANDOFF_MAX_BYTES - HANDOFF_RESERVE))
+                               powershell=POWERSHELL, rows=HANDOFF_TARGET_LINES, limit=HANDOFF_TARGET_BYTES,
+                               most_rows=HANDOFF_MAX_LINES, most=HANDOFF_MAX_BYTES - HANDOFF_RESERVE))
     return code
 
 
@@ -457,6 +464,27 @@ def apply_edits(text, script):
     return text, problems
 
 
+def heavy_lines(text):
+    """快滿時給模型看的清單：哪幾行大、各佔多少，由大到小；還不到目標附近或沒有大的行就回傳空字串。
+
+    模型寫改法時算不準位元組，刪不夠就退回，多跑一趟要重讀整段對話（2026-12 部署專案 34 次交棒有 26 次）。
+    每行附的開頭只對到那一行，可以直接當 @@ 的對象。標題與程式自己會改的行不列。"""
+    rows, found = text.split('\n'), []
+    if len(text.encode('utf-8')) <= HANDOFF_TARGET_BYTES - HEAVY_MARGIN:
+        return ''
+    for row in rows:
+        size = len(row.encode('utf-8')) + 1
+        if size < HEAVY_LINE or row.startswith(('#', VERIFIED, '- **交接時間**')) or '**工作中**' in row:
+            continue
+        for length in range(HEAVY_HEAD, len(row) + 1):
+            head = row[:length].rstrip()
+            if sum(other.startswith(head) for other in rows) == 1:
+                found.append((size, head))
+                break
+    return ('較大的行（位元組與那一行的開頭，可以直接當 @@ 的對象；刪掉整行就少這麼多）：\n%s\n' % '\n'.join(
+        '%d %s' % one for one in sorted(found, key=lambda one: -one[0]))) if found else ''
+
+
 def handoff(args):
     if args.edit == '-' and args.F == ['-']:
         raise SystemExit('--edit - 跟 -F - 不能一起用：標準輸入只有一份；沒有改任何東西')
@@ -504,6 +532,8 @@ def handoff(args):
         print('[handoff] 沒交棒：%s %s；%s' % (HANDOFF, '、'.join(over), (
             '--edit 已套用到本機，重跑同一行，--edit 只給要再刪減的' if args.edit is not None
             else '先精簡再重跑，沒有改任何東西')))
+        print('[handoff] 一次刪到 %d 位元組、%d 行以內，不要只刪到剛好。%s' % (
+            HANDOFF_TARGET_BYTES, HANDOFF_TARGET_LINES, heavy_lines(text)))
         return STOP
     when, offset = stamp_now()
     lines[local[0]] = freed
@@ -515,10 +545,10 @@ def handoff(args):
         files.append(str(path))
     if stage(files) is None:
         return failed_handoff(STOP)
-    service, service_verdict = run_check(VERIFY_STATE)
-    code = gate()
+    code = gate()       # 先查交接檔：不到一秒；有問題就不必等專案的測試跑完才知道
     if code:
         return failed_handoff(code)
+    service, service_verdict = run_check(VERIFY_STATE, reuse=True)
     value = VERIFIED + '%s %s（%s）：%s exit=%d（%s）；%s --staged 通過' % (
         PLATFORMS.get(sys.platform, sys.platform), when.strftime('%Y-%m-%d %H:%M'), offset,
         VERIFY_STATE, service, service_verdict.removeprefix('判定：'), CHECK_SYSTEM)

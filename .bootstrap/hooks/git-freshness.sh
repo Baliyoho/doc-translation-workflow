@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# source: src/kit v2026-12-31 — 權威版在範本，改這裡之前先改範本再同步各專案。
+# source: src/kit v2027-01-01 — 權威版在範本，改這裡之前先改範本再同步各專案。
 # SessionStart hook：fetch 一次，只報事實，不下指示。
 # 用 SessionStart JSON 把最多 5 行 [facts] 放進 context；Codex 會把裸的 [facts] 誤認為壞 JSON。只讀：不 pull、不 push、不寫任何檔。
 # 怎麼判讀交給模型與 AGENTS.md 的共用制度；舊版的判讀表、全綠行與工具身分猜測在 2026-11-13 移除，

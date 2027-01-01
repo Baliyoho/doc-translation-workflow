@@ -1,4 +1,4 @@
-# source: src/kit v2026-12-31 — 權威版在範本，改這裡之前先改範本再同步各專案。
+# source: src/kit v2027-01-01 — 權威版在範本，改這裡之前先改範本再同步各專案。
 # Codex 的執行規則：共用規則 6、7 的禁止操作，寫得成「指令開頭」的部分交給 Codex 擋。
 # 只比指令開頭：選項放在後面（git push origin main --force）、用符號寫的（git push origin +main、:分支）、
 # 遠端不叫 origin 的刪分支、git -C／-c、經 script 執行都擋不到，

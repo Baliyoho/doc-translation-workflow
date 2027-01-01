@@ -1,4 +1,4 @@
-# 換行規則開始 source: src/kit v2026-12-31 — 到下方的結束標記為止由範本管理；專案自己的規則寫在標記外，要改這一段回範本改再同步
+# 換行規則開始 source: src/kit v2027-01-01 — 到下方的結束標記為止由範本管理；專案自己的規則寫在標記外，要改這一段回範本改再同步
 # Keep source and documentation consistent across Windows and macOS.
 * text=auto eol=lf
 *.bat text eol=crlf

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# source: src/kit v2026-12-31 — Antigravity transport only. Keep policy in the shared hooks.
+# source: src/kit v2027-01-01 — Antigravity transport only. Keep policy in the shared hooks.
 set -eu
 cd "$(dirname "$0")/../.."
 for py in python3 python; do
