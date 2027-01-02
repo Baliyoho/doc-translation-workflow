@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""接棒與交棒用最少的模型回話做完（共用規則 14）。由 .bootstrap/hooks/handoff-turn.sh 呼叫，只接在 Claude Code。
+"""接棒與交棒用最少的模型回話做完（共用規則 14）。由 .bootstrap/hooks/handoff-turn.sh 呼叫。
+Claude Code 接下面全部；Codex 與 Antigravity（第二個參數 codex、antigravity）只接 prompt 的「接棒」。
 
-source: src/kit v2027-01-01.1 — 權威版在範本，改這裡之前先改範本再同步各專案。
+source: src/kit v2027-01-02 — 權威版在範本，改這裡之前先改範本再同步各專案。
 
-stdin 是 Claude Code 的 hook JSON，stdout 是 hook 的回答；跟接棒、交棒無關時什麼都不印。
+stdin 是 Claude Code 格式的 hook JSON（Codex 相同，Antigravity 由 ag-wrap.sh 轉），stdout 是 hook 的回答；跟接棒、交棒無關時什麼都不印。
 每多回一次話就重讀整段對話，所以把不需要判斷的步驟搬到模型回話之前與之後；實際動作都交給 .bootstrap/handoff.py。
 
 prompt（UserPromptSubmit）
@@ -35,7 +36,9 @@ _spec = importlib.util.spec_from_file_location('bootstrap_handoff', ROOT / PROGR
 rh = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rh)
 
-TOOL = 'Claude Code'
+CLAUDE = 'Claude Code'
+OTHERS = {'codex': 'Codex', 'antigravity': 'Antigravity'}      # 接線給的第二個參數；沒有就是 Claude Code
+TOOL = CLAUDE               # main() 照接線改
 HOST = 'CLAUDE_CODE_HOST_SESSION_ID'      # 桌面 App 自己的 session 編號：/clear 會換掉對話 ID，這個不變；CLI 沒有
 # hook 設的名稱（sessionTitle），桌面 App 會轉成半形，並當成已經同步過、不再送出去，手機的遠端連線就停在
 # 「mac-兩個英文字」這種預設代號（2026-12-25）。用改名工具設的照原樣存、也會送到手機，所以接棒後第一次做事時
@@ -43,6 +46,7 @@ HOST = 'CLAUDE_CODE_HOST_SESSION_ID'      # 桌面 App 自己的 session 編號�
 RENAME = 'mcp__ccd_session_mgmt__set_session_title'
 # Claude Code 單一欄位超過 10,000 字就改成存檔加 2,000 字預覽，模型會少看到內容；留一點餘裕。
 LIMIT = 9500
+OTHER_LIMIT = 12000         # 其他工具沒有這個上限（Codex 的接線寫了不截），但還要放交棒步驟
 TAIL = 1500                 # 太長時結尾留這麼多：驗證判定、推送結果（接棒）或懸置事項（交棒）都在結尾
 SOURCES = 'HANDOFF.md，驗證細節重跑 tools/verify_state.py'
 TAKEOVER_SECONDS = 170      # 比 settings.json 給這支 hook 的 180 秒短，逾時才有機會說明
@@ -63,7 +67,7 @@ def classify(prompt):
         return None if re.search(r'唯讀|只讀|只看|不要|不用|不寫|別|先不|怎麼|什麼', rest) else ('takeover', rest)
     parts = [part for part in re.split(SPLIT, text) if part]
     # 「交棒了」多半是說別的對話已經交完（2026-12-29），不算；「可以交棒了」是叫這裡交。
-    if len(text) <= 60 and any(re.fullmatch(r'(?:先|請|那|就|好|可以|直接|現在|幫我)*(?:交棒吧?|可以交棒了)', part) for part in parts):
+    if len(text) <= 60 and any(re.fullmatch(r'(?:先|請|那|就|好|可以|直接|現在|幫我|然後)*(?:交棒吧?|可以交棒了)', part) for part in parts):
         return 'handoff', len(parts) == 1
     return None
 
@@ -110,12 +114,18 @@ def context(event, text, **more):
     return {'hookSpecificOutput': dict(hookEventName=event, additionalContext=text, **more)}
 
 
+def host():
+    """桌面 App 的 session 編號。只有 Claude Code 算：在它的殼層裡啟動別的工具時，這個變數會被繼承。"""
+    return os.environ.get(HOST) if TOOL == CLAUDE else None
+
+
 def fit(head, body, where):
     """head 一定留，body 太長時從中間截並說明去哪讀。不從結尾截：驗證沒過時輸出最長，
     截掉的剛好是判定，模型會以為接棒正常（2026-12-23 故障測試）。"""
-    if len(head) + len(body) > LIMIT:
+    limit = LIMIT if TOOL == CLAUDE else OTHER_LIMIT
+    if len(head) + len(body) > limit:
         note = '\n…（超過 hook 能放的長度，中間沒放：讀 %s）…\n' % where
-        body = body[:LIMIT - len(head) - len(note) - TAIL] + note + body[-TAIL:]
+        body = body[:limit - len(head) - len(note) - TAIL] + note + body[-TAIL:]
     return head + body
 
 
@@ -125,7 +135,7 @@ def current():
 
 def names(data):
     """本 session 在紀錄裡用的名字，先試前面的：App 的 session 編號、對話 ID（CLI，與加上編號之前的紀錄）。"""
-    return [name for name in (os.environ.get(HOST), data.get('session_id')) if name]
+    return [name for name in (host(), data.get('session_id')) if name]
 
 
 def record(known, data):
@@ -145,7 +155,7 @@ def remember(known, data, claim, branch):
 
 def cleared(known, data):
     """標記是本 session 的，但這段對話沒看過接棒內容（中間 /clear 過）。"""
-    kept = known.get('sessions', {}).get(os.environ.get(HOST))
+    kept = known.get('sessions', {}).get(host())
     return isinstance(kept, dict) and kept.get('talk', data.get('session_id')) != data.get('session_id')
 
 
@@ -197,7 +207,22 @@ def verdict(output):
 
 
 def in_app():
-    return bool(os.environ.get(HOST))
+    return bool(host())
+
+
+def again(kept):
+    """讀不到 session 名的工具再次接棒時的舊名稱：沿用上次開工標記的時間與主題，次數加 1（那一棒已經不在 origin 上）。"""
+    found = kept and TITLE.match(rh.identity(kept[0])[-1])
+    return '㊣　%s｜%s｜工作中｜交棒%d次' % (found.group(1), found.group(2), int(found.group(3)) + 1) if found else ''
+
+
+def report_elsewhere(rest, title, claim):
+    """Codex、Antigravity 接棒之後要模型做的事：沒有交棒的 hook，所以交棒步驟現在就給。"""
+    name = ('session 名：有改名工具（Codex 桌面版的 set_thread_title）就跟回報同一次送出，改成「%s」，回報最後一行寫 session：%s；'
+            '沒有就寫 session：不適用：工具不能改名；交棒%s次。\n' % (title, title, TITLE.match(title).group(3)))
+    first = ('使用者同一則訊息還交代了工作，直接開始做；接棒回報（驗證判定、跟快照不同的地方）併進做完時的回報。\n' if rest else
+             '這一輪只寫回報，除了改名不呼叫工具。' + rh.REPORT + '\n')
+    return first + name + rh.next_steps(claim) + '\n'
 
 
 def report(rest, title, renaming):
@@ -223,7 +248,7 @@ def takeover(data, rest):
         answer = after_clear(known, data, rest, kept)
         if answer:
             return answer
-    title = working_title(data.get('session_title'), rest)
+    title = working_title(data.get('session_title') if TOOL == CLAUDE else again(kept), rest)
     claim = '%s ／ %s ／ %s' % (machine(), TOOL, title)
     # 訊息帶完整身分：交棒時靠它找到這一棒從哪個 commit 開始
     output = run_takeover('--claim', claim, '-m', 'chore(handoff): 接棒，' + claim)
@@ -232,6 +257,10 @@ def takeover(data, rest):
             '[接棒] hook 已替你跑過 takeover，但沒寫成開工標記，也沒改 session 名；原因在下面的輸出。'
             '照 AGENTS.md 共用規則 4 判讀，細節讀 .bootstrap/handoff/mode-a-stop.md；處理好再自己跑 .bootstrap/handoff.py takeover --claim。\n', output, SOURCES))
     remember(known, data, claim, current())
+    if TOOL != CLAUDE:
+        return context('UserPromptSubmit', fit(
+            '[接棒] hook 已接棒完成：開工標記「%s」已推上。不要再跑 takeover 或讀 HANDOFF.md。\n' % claim
+            + verdict(output) + report_elsewhere(rest, title, claim), output, SOURCES))
     head = ('[接棒] hook 已接棒完成：開工標記「%s」已推上，session 名已設好。不要再跑 takeover 或讀 HANDOFF.md。\n' % claim)
     head += (verdict(output) + report(rest, title, in_app())
              + '使用者說交棒時 hook 會印步驟；沒印就照 .bootstrap/handoff/mode-b.md。\n')
@@ -413,6 +442,8 @@ def rename(data):
 
 
 def main():
+    global TOOL
+    TOOL = OTHERS.get((sys.argv[2:] or [''])[0], CLAUDE)
     sys.stdout.reconfigure(encoding='utf-8')
     data, answer = {}, None
     try:
@@ -421,14 +452,15 @@ def main():
             answer = rename(data)
         elif data.get('permission_mode') != 'plan':
             asked = classify(data.get('prompt') or '')
-            if asked:
+            if asked and (TOOL == CLAUDE or asked[0] == 'takeover'):      # 其他工具交棒照接棒時給的步驟做
                 answer = {'takeover': takeover, 'handoff': handoff}[asked[0]](data, asked[1])
     except (Exception, SystemExit) as error:
-        if sys.argv[1:] == ['prompt']:
+        if sys.argv[1:2] == ['prompt']:
             answer = context('UserPromptSubmit', '[hook] 接棒／交棒的 hook 沒跑完（%s：%s）。先看 git 狀態與 origin 上的「工作中」，'
                              '再照 .bootstrap/handoff/ 的程序自己做。' % (type(error).__name__, error))
     if answer:
-        print(json.dumps(answer, ensure_ascii=False))
+        # 其他工具的輸出多經過一層轉接（Windows 的 PowerShell、ag-wrap.sh），只用 ASCII 就不怕編碼不同
+        print(json.dumps(answer, ensure_ascii=TOOL != CLAUDE))
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 
 > 最後更新：2026-12-20（新增 `docs/diagrams/` 專案圖表目錄規定）
 
-<!-- 共用文件規定開始 source: src/kit v2027-01-01.1 — 到下方的結束標記為止由範本管理；專案只改標記外，要改內容回範本改再同步 -->
+<!-- 共用文件規定開始 source: src/kit v2027-01-02 — 到下方的結束標記為止由範本管理；專案只改標記外，要改內容回範本改再同步 -->
 > **本檔回答**：新內容該寫進哪份文件；每份文件放什麼、不放什麼、怎麼寫、誰能寫。東西在哪看 [`ARCHITECTURE.md`](../ARCHITECTURE.md)。本區段是範本的文件設計原則、結構表與文件規定；專案自己新增的文件寫在下方「專案文件」。
 
 **快速查找**　[文件設計原則](#文件設計原則) · [內容放哪](#內容放哪) · [文件一覽](#文件) · [機制](#機制) · [常態入口預算](#常態入口預算) · [專案文件](#專案文件)
@@ -106,7 +106,7 @@
 |---|---|---|---|---|
 | `.bootstrap/hooks/git-freshness.sh` | 開場 hook：fetch 一次，印出時間、落後與領先、未提交檔數、origin 的「工作中」；只報事實，不下指示 | 必備 | core | 只由更新程式換 |
 | `.bootstrap/hooks/pre-push-handoff.sh` | push 前 hook：只接工具的指令前 hook，不加 git 原生 pre-push | 必備 | core | 只由更新程式換 |
-| `.bootstrap/hooks/handoff-turn.sh` | 接棒與交棒 hook（共用規則 14）：只接 Claude Code；使用者說「接棒」「交棒」時呼叫 `.bootstrap/handoff_turn.py`，其他訊息不輸出任何字 | 必備 | core | 只由更新程式換 |
+| `.bootstrap/hooks/handoff-turn.sh` | 接棒與交棒 hook（共用規則 14）：Claude Code 全接，Codex 與 Antigravity 只接「接棒」；使用者說那兩個字時呼叫 `.bootstrap/handoff_turn.py`，其他訊息不輸出任何字 | 必備 | core | 只由更新程式換 |
 | `.bootstrap/hooks/codex-hook.cmd` | Codex 在 Windows 的啟動器 | 必備 | adapter | 只由更新程式換 |
 | `.claude/settings.json` | Claude Code 的 hook 接線與權限規則 | 必備 | 按鍵分：`hooks` 與權限的禁止清單由更新程式管，其他鍵 project | 更新程式換它管的鍵；專案可加其他鍵 |
 | `.claude/settings.local.json` | 各機器本地設定 | 選用，不進 Git | — | 各機器自己 |

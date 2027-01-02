@@ -1,7 +1,7 @@
 # HANDOFF — 工作交接狀態
 
-- **交接時間**：2027-01-02 10:28（+08）
-- **交棒者**：Claude Code／Mac（同步共用制度到 2027-01-01.1，專案業務未變動）
+- **交接時間**：2027-01-02 16:44（+08）
+- **交棒者**：Claude Code／Mac（同步共用制度到 2027-01-02，專案業務未變動）
 
 ## 任務目標
 
@@ -11,7 +11,7 @@
 
 - Repo：public `Baliyoho/doc-translation-workflow`；預設分支：`main`。
 - **工作分支**：無。
-- **工作中**：`Mac` ／ `Claude Code` ／ `㊣　01.02.16｜發布0102版｜工作中｜交棒0次`，2027-01-02 16:42 (+08) 開工
+- **工作中**：無（已交棒）
 - 本機能力：
   - Mac（主力執行機，本次環境，硬體、套件及額度依前棒紀錄，未重新核對）：M6 Mac mini 24GB RAM、macOS 27.2.1（arm64）、Python 3.15.2（含 Pillow 13.0.0）、Swift 6.4.2、`uv`、`.venv_paddle/`（Python 3.12 含 `google-genai 3.12.0` 等）、Homebrew `cloudflared 2026.12.2`、`.env` 已配置 `GEMINI_API_KEY`（預計結餘約 TWD 800，實際餘額未驗證，`Auto-reload: Off`）。
   - Win（依前棒紀錄，本次未驗證）：Windows（`DESKTOP-M8MRS05`）、Python 3.13.15（含 Pillow），含 `source/`、`test_samples/`、`pilot_data/`，尚未同步 Mac 新產出的 `data/nara_full/`。
@@ -36,6 +36,7 @@
 1. **等使用者選下一件事**：候選為閱讀器篩選功能（年代、RG／Box、星標、備註）、譯文品質抽查、搬遷與交換工具（見 `docs/roadmap.md`「遠期開發」）。
 2. **備份 `data/nara_full/`（建議儘早，使用者 2026-12-22 表示先做別的）**：在已知位置沒有找到入庫後的完整備份；`db/backups/` 內 3 份都是入庫前的版本，OCR 與翻譯底稿也在同一顆硬碟。
 3. **啟動方式**：本機瀏覽用 `python3 -X utf8 src/server.py --data-root data/nara_full --media-root source --host 127.0.0.1 --port 8765`；對外純瀏覽改用 `--port 8766 --read-only`，以環境變數 `ARCHIVE_AUTH_USER`／`ARCHIVE_AUTH_PASS` 給帳密，再執行 `cloudflared tunnel --url http://127.0.0.1:8766 --no-autoupdate`（每次重開網址都會換）。
+- 等使用者：這版讓 Codex 多一支接棒 hook，每台機器要審核一次（CLI 打 `/hooks` 或桌面 App 的 Hooks 設定）；沒審核前只有這支不跑，接棒由模型自己跑程式。
 
 ## 地雷與注意事項
 
@@ -43,7 +44,7 @@
 - **公網伺服器交棒時仍開著**（使用者明確要求交棒時保持運作，請勿隨交棒關閉）：Mac 上的 `src/server.py`（埠 8766，唯讀）與 `cloudflared` 由 2026-12-25 的 Codex App session 啟動，以獨立背景程序運作，未設定開機自啟，Mac 睡眠或重開機可能中斷。伺服器即時讀取 `src/web/`，改前端檔案會立刻反映到公網，請先在 repo 外的副本改好再放回。網址不寫在這份公開文件；密碼沒有存進專案，遺失時換一組重啟即可。
 - 已知登入者可下載 `data/nara_full/` 內的檔案，使用者已決定不修（見 `docs/history.md`）；若要新增「備註」之類不宜給讀者看的資料，須先重新評估。
 - Tier 1 Batch 佇列上限 3M enqueued tokens，大批量翻譯時若 3 批並行偶遇 `429 RESOURCE_EXHAUSTED`，改帶 `--max-active-jobs 1` 或 `2` 即可斷點續跑。
-- 條件式例行檢查（B5）：2027-01-02 只同步共用制度到 `v2027-01-01.1`，部署、發版與備份不適用；新版接棒／交棒 hook（`handoff-turn.sh`）在真實工具裡的執行、推送前攔截、Windows 上的執行未驗證。
+- 條件式例行檢查（B5）：2027-01-02 只同步共用制度到 `v2027-01-02`，部署、發版與備份不適用；新版接棒／交棒 hook（`handoff-turn.sh`）在真實工具裡的執行、推送前攔截、Windows 上的執行未驗證。
 
 ## repo 外成果
 
@@ -54,7 +55,7 @@
 ## 專案驗證與期望快照
 
 - **驗證指令**：`python3 -X utf8 tools/verify_state.py`（有 `python` 可用 `python`）
-- 交棒提交的驗證（`handoff` 自動填，不手寫）：macOS 2027-01-02 10:28（+08）：tools/verify_state.py exit=0（通過——6 項全部通過）；tools/check_system.py --staged 通過
+- 交棒提交的驗證（`handoff` 自動填，不手寫）：macOS 2027-01-02 16:44（+08）：tools/verify_state.py exit=0（通過——6 項全部通過）；tools/check_system.py --staged 通過
 - 期望快照：`tools/verify_state.py` 應為 `verify_state=PASS:6`（`Ran 20 tests | OK`，exit 0；設 `PROJECT_BASE_URL` 時為 `PASS:7`）；`python3 -X utf8 tools/check_system.py` 應為 `判定：通過`（exit 0）。
 
 ## 懸置事項（AI 勿自行處理）

@@ -2,12 +2,12 @@
 # -*- coding: utf-8 -*-
 """接棒、中途提交與交棒的機械步驟，一條指令做完（交接程序的正常路徑）。
 
-source: src/kit v2027-01-01.1 — 權威版在範本，改這裡之前先改範本再同步各專案。
+source: src/kit v2027-01-02 — 權威版在範本，改這裡之前先改範本再同步各專案。
 
 用法（在專案裡任何位置都可以；沒有 python 就用 python3）：
   python -X utf8 .bootstrap/handoff.py takeover [--claim "機器 ／ 工具 ／ session 名" [-m 訊息]]
   python -X utf8 .bootstrap/handoff.py commit --claim "機器 ／ 工具 ／ session 名" -m "訊息" 檔案 [檔案 ...]
-  python -X utf8 .bootstrap/handoff.py handoff --claim "機器 ／ 工具 ／ session 名" -m "訊息" [--edit -] [檔案 ...]
+  python -X utf8 .bootstrap/handoff.py handoff --claim "機器 ／ 工具 ／ session 名" -m "訊息" [--edit -] [--unchanged] [檔案 ...]
 
 -m 可以給多次，每個一段；也可以改用 -F 檔案（-F - 從標準輸入讀），兩種只能用一種。
 
@@ -30,7 +30,7 @@ commit：中途提交。fetch 確認本機不落後、origin 上的「工作中�
   裡有沒指定的檔就停；git diff --cached --check 與 tools/check_system.py --staged 都過才 commit，再 push 到 origin
   同名分支（不 force），fetch 後印 origin 的「工作中」。任何一步失敗就停在那裡，不 reset、不 force、不 stash。
 handoff：交棒提交。其他欄位由呼叫者逐欄改好（共用規則 13），或用 --edit 給改法（檔名，- 是標準輸入；格式見 apply_edits），
-  有一條對不上就整批不套用；本程式把「工作中」改回「無（已交棒）」、交接時間
+  有一條對不上就整批不套用；除了本程式改的行跟接棒時一模一樣就停，逐欄核對過、真的沒有要改的才加 --unchanged。本程式把「工作中」改回「無（已交棒）」、交接時間
   改成當下，先跑 tools/check_system.py --staged（不過就不提交），再跑 tools/verify_state.py（結果寫進 HANDOFF.md，不擋），
   寫完結果再跑一次 --staged，過了才 commit 與 push。HANDOFF.md 太大、太多行、沒留空間給下一棒的開工標記就停，除了 --edit 的改法不改別的。
   push 失敗後重跑同一行：本機的交棒 commit 還沒推上、工作樹乾淨、origin 上仍是自己，就只重推，不另提交。
@@ -97,6 +97,14 @@ HANDOFF_STEPS = '''[handoff-steps] 使用者要求交棒時照這三步，不必
 2. 印出 push 成功後，改 session 名：↗、已交棒、次數加 1（工具不能改名就跳過）。
 3. 回報 5 行內：結果、驗證、分支與 commit、接手最容易搞砸的一件事、session：<標題>。'''
 NEXT_HANDOFF = '[next] push 成功：照共用規則 15 把 session 名改成 ↗、交棒次數加 1，跟交棒回報同一次送出'
+
+
+def next_steps(claim):
+    """接棒後給模型的中途提交指令與交棒步驟；沒有交棒 hook 的工具靠它（handoff_turn.py 也用）。"""
+    return NEXT_COMMIT.format(python=interpreter(), claim=claim) + '\n' + HANDOFF_STEPS.format(
+        python=interpreter(), claim=claim, form=EDIT_FORM, rules=EDIT_RULES, powershell=POWERSHELL,
+        rows=HANDOFF_TARGET_LINES, limit=HANDOFF_TARGET_BYTES, most_rows=HANDOFF_MAX_LINES,
+        most=HANDOFF_MAX_BYTES - HANDOFF_RESERVE)
 
 
 def git(*args, check=False, stdin=None):
@@ -357,10 +365,7 @@ def takeover(args):
         return code
     print(NEXT_CLAIM)
     print('[next] ' + REPORT)
-    print(NEXT_COMMIT.format(python=interpreter(), claim=' ／ '.join(mine)))
-    print(HANDOFF_STEPS.format(python=interpreter(), claim=' ／ '.join(mine), form=EDIT_FORM, rules=EDIT_RULES,
-                               powershell=POWERSHELL, rows=HANDOFF_TARGET_LINES, limit=HANDOFF_TARGET_BYTES,
-                               most_rows=HANDOFF_MAX_LINES, most=HANDOFF_MAX_BYTES - HANDOFF_RESERVE))
+    print(next_steps(' ／ '.join(mine)))
     return code
 
 
@@ -489,6 +494,25 @@ def heavy_lines(text):
         '%d %s' % one for one in sorted(found, key=lambda one: -one[0]))) if found else ''
 
 
+def by_hand(text):
+    """HANDOFF.md 要由人或模型核對的行：去掉本程式自己會改的三行與結尾空行。"""
+    return [line.rstrip() for line in text.rstrip().splitlines()
+            if '**工作中**' not in line and not line.startswith(('- **交接時間**：', VERIFIED))]
+
+
+def untouched(text, mine):
+    """這一棒有沒有動過 HANDOFF.md：text 跟開工標記那個 commit 的版本比，中途提交過的更新也算動過。
+
+    Antigravity CLI 漏了 --edit，標記照樣解除，過時的「還沒有 commit」留給下一棒（2027-01-02）。"""
+    start = None
+    for commit in git('log', '--first-parent', '--format=%H', '--', HANDOFF).stdout.split():
+        old = git('show', '%s:%s' % (commit, HANDOFF)).stdout
+        if not is_mine(busy_lines(old), mine):
+            break
+        start = old
+    return start is not None and by_hand(start) == by_hand(text)
+
+
 def handoff(args):
     if args.edit == '-' and args.F == ['-']:
         raise SystemExit('--edit - 跟 -F - 不能一起用：標準輸入只有一份；沒有改任何東西')
@@ -518,6 +542,11 @@ def handoff(args):
     stamps = [i for i, line in enumerate(lines) if line.startswith('- **交接時間**：')]
     if len(local) != 1 or len(stamps) != 1:
         print('[handoff] 沒交棒：本機 %s 的「工作中」或「交接時間」不是剛好一行；沒有改任何東西' % HANDOFF)
+        return STOP
+    if not args.unchanged and untouched(text, mine):
+        print('[handoff] 沒交棒：%s 除了程式自己改的行，跟接棒時一模一樣；沒有改任何東西。沒做事也要逐欄核對'
+              '（交棒者、目前進度、未完成／下一步、驗證、懸置事項），把過時的用 --edit 一起給，重跑同一行。'
+              '每一欄都核對過、真的沒有要改的，才加 --unchanged 重跑' % HANDOFF)
         return STOP
     line = lines[local[0]]
     freed = line[:line.index('：') + 1] + FREE
@@ -750,6 +779,10 @@ def hold_folder():
 
 
 def main():
+    # Windows 沒帶 -X utf8 時照系統編碼（如 cp950）讀寫，工具照 UTF-8 讀就是亂碼（2027-01-02 Codex CLI）。
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if stream is not None:
+            stream.reconfigure(encoding='utf-8', errors=stream.errors)
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='cmd', required=True)
     t = sub.add_parser('takeover')
@@ -763,6 +796,7 @@ def main():
         p.add_argument('-F', action='append', help='從檔案讀 commit 訊息；- 是標準輸入')
         if name == 'handoff':
             p.add_argument('--edit', help='套用到 HANDOFF.md 的改法：檔名，或 - 表示標準輸入')
+            p.add_argument('--unchanged', action='store_true', help='逐欄核對過，HANDOFF.md 真的沒有要改的')
         p.add_argument('files', nargs='+' if name == 'commit' else '*')
     args = parser.parse_args()
     global rerun

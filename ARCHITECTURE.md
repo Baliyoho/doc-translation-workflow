@@ -28,7 +28,7 @@
 
 ## 共用結構
 
-<!-- 共用結構開始 source: src/kit v2027-01-01.1 — 到下方的結束標記為止由範本管理，是共用結構表的短表；專案只改標記外，要改這一段回範本改再同步 -->
+<!-- 共用結構開始 source: src/kit v2027-01-02 — 到下方的結束標記為止由範本管理，是共用結構表的短表；專案只改標記外，要改這一段回範本改再同步 -->
 每個專案都有的共用文件與機制。每份放什麼、不放什麼、怎麼寫、誰能寫，見 [`docs/doc-guide.md`](docs/doc-guide.md)。必備＝每個部署專案都有；條件式＝條件成立才建；選用＝專案自己決定。
 
 ### 文件
@@ -55,7 +55,7 @@
 |---|---|---|
 | `.bootstrap/hooks/git-freshness.sh` | 開場 hook：fetch 一次，印出時間、落後與領先、未提交檔數、origin 的「工作中」；只報事實，不下指示 | 必備 |
 | `.bootstrap/hooks/pre-push-handoff.sh` | push 前 hook：只接工具的指令前 hook，不加 git 原生 pre-push | 必備 |
-| `.bootstrap/hooks/handoff-turn.sh` | 接棒與交棒 hook（共用規則 14）：只接 Claude Code；使用者說「接棒」「交棒」時呼叫 `.bootstrap/handoff_turn.py`，其他訊息不輸出任何字 | 必備 |
+| `.bootstrap/hooks/handoff-turn.sh` | 接棒與交棒 hook（共用規則 14）：Claude Code 全接，Codex 與 Antigravity 只接「接棒」；使用者說那兩個字時呼叫 `.bootstrap/handoff_turn.py`，其他訊息不輸出任何字 | 必備 |
 | `.bootstrap/hooks/codex-hook.cmd` | Codex 在 Windows 的啟動器 | 必備 |
 | `.claude/settings.json` | Claude Code 的 hook 接線與權限規則 | 必備 |
 | `.claude/settings.local.json` | 各機器本地設定 | 選用，不進 Git |

@@ -24,6 +24,19 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$(git rev-parse --show-cdup).bootstrap/hooks/handoff-turn.sh\" prompt codex",
+            "commandWindows": "cmd /d /c \"$((git rev-parse --show-cdup) -replace '/','\\').bootstrap\\hooks\\codex-hook.cmd\" handoff-turn.sh prompt codex",
+            "timeout": 180,
+            "additionalContextLimit": 0
+          }
+        ]
+      }
     ]
   }
 }

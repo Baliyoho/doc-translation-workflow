@@ -1,5 +1,5 @@
 @echo off
-rem source: src/kit v2027-01-01.1 - authority is the kit; edit it first, then sync.
+rem source: src/kit v2027-01-02 - authority is the kit; edit it first, then sync.
 rem Codex Windows launcher. Plumbing only; rules stay in the existing .sh files.
 rem ASCII-only, LF-only, no labels or multiline parenthesised blocks. See section 3.17.
 setlocal
@@ -13,6 +13,7 @@ if not defined BASH if exist "%LOCALAPPDATA%\Programs\Git\bin\bash.exe" set "BAS
 if not defined BASH >&2 echo [codex-hook] ERROR: Git Bash not found; hook did not run. Install Git for Windows and retry.
 if not defined BASH exit /b 1
 rem Codex 0.166.0 treats stdout starting with [ as JSON. Keep a plain-text first line.
-echo Git status check:
-"%BASH%" "%~dp0%~1"
+rem With extra arguments (handoff-turn.sh) stdout is JSON already, so no header.
+if "%~2"=="" echo Git status check:
+"%BASH%" "%~dp0%~1" %2 %3
 exit /b %ERRORLEVEL%

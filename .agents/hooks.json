@@ -19,6 +19,13 @@
           }
         ]
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "git -c \"alias.ag-hook=!exec /bin/bash\" ag-hook .bootstrap/hooks/ag-wrap.sh handoff-turn.sh",
+        "timeout": 180
+      }
     ]
   }
 }
