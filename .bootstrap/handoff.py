@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """接棒、中途提交與交棒的機械步驟，一條指令做完（交接程序的正常路徑）。
 
-source: src/kit v2027-01-01 — 權威版在範本，改這裡之前先改範本再同步各專案。
+source: src/kit v2027-01-01.1 — 權威版在範本，改這裡之前先改範本再同步各專案。
 
 用法（在專案裡任何位置都可以；沒有 python 就用 python3）：
   python -X utf8 .bootstrap/handoff.py takeover [--claim "機器 ／ 工具 ／ session 名" [-m 訊息]]
@@ -25,7 +25,7 @@ takeover：fetch 一次，印 git 狀態與 origin 上的 HANDOFF.md 全文。�
   換不過去就停。其他情形不動，照上面停下。
   驗證跑完（不論結果）且 origin 上的「工作中」是「無（已交棒）」時，把那一行改成開工標記，只提交
   HANDOFF.md；push 前再 fetch，origin 跟剛才不同就停。origin 上已是同一身分就不重寫；是別人就停、不寫。
-  寫成功後印交棒步驟，之後使用者說交棒就照它做（共用規則 14）。--hook 由接棒的 hook（handoff_turn.py）用：步驟由 hook 給，這裡不印。
+  寫成功後印中途提交的指令與交棒步驟，之後使用者說交棒就照它做（共用規則 14）。--hook 由接棒的 hook（handoff_turn.py）用：步驟由 hook 給，這裡不印。
 commit：中途提交。fetch 確認本機不落後、origin 上的「工作中」是 --claim 的身分；逐檔 git add 指定的檔，staged
   裡有沒指定的檔就停；git diff --cached --check 與 tools/check_system.py --staged 都過才 commit，再 push 到 origin
   同名分支（不 force），fetch 後印 origin 的「工作中」。任何一步失敗就停在那裡，不 reset、不 force、不 stash。
@@ -70,6 +70,9 @@ SETTLED = 'HANDOFF_SETTLED'     # 接棒換過分支或快轉過、正在重跑�
 rerun = False                   # main() 讀完就從環境拿掉，免得傳進專案的驗證程式
 PLATFORMS = {'darwin': 'macOS', 'win32': 'Windows', 'linux': 'Linux'}
 NEXT_CLAIM = '[next] 開工標記已推上：改 session 名（共用規則 15）跟接棒回報同一次送出'
+# 只印交棒的寫法時，不讀 mode-b.md 的工具會自己 git commit、git push，跳過制度檢查（2027-01-01 Antigravity CLI 2／2）。
+NEXT_COMMIT = ('[next] 交棒前要提交並推送時用這一條，不要自己 git commit、git push：它先跑制度檢查，過了才提交並推上去\n'
+               '{python} -X utf8 .bootstrap/handoff.py commit --claim "{claim}" -m "<訊息>" <檔…>')
 CLAIMED = '[claim] 開工標記已推上'
 REPORT = ('回報寫給沒看過 HANDOFF.md 的人，400 字以內，細節連到 HANDOFF.md：現況、驗證判定（沿用的要寫明沿用哪一次）、跟快照不同的地方、下一步、等使用者決定的事；'
           '這次才發現證據不足的逐項寫，快照本來就列的未驗證寫項數並連到 HANDOFF.md。沒有不一致就不必再查別的檔。')
@@ -354,6 +357,7 @@ def takeover(args):
         return code
     print(NEXT_CLAIM)
     print('[next] ' + REPORT)
+    print(NEXT_COMMIT.format(python=interpreter(), claim=' ／ '.join(mine)))
     print(HANDOFF_STEPS.format(python=interpreter(), claim=' ／ '.join(mine), form=EDIT_FORM, rules=EDIT_RULES,
                                powershell=POWERSHELL, rows=HANDOFF_TARGET_LINES, limit=HANDOFF_TARGET_BYTES,
                                most_rows=HANDOFF_MAX_LINES, most=HANDOFF_MAX_BYTES - HANDOFF_RESERVE))

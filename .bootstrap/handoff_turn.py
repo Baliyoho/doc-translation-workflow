@@ -2,19 +2,18 @@
 # -*- coding: utf-8 -*-
 """接棒與交棒用最少的模型回話做完（共用規則 14）。由 .bootstrap/hooks/handoff-turn.sh 呼叫，只接在 Claude Code。
 
-source: src/kit v2027-01-01 — 權威版在範本，改這裡之前先改範本再同步各專案。
+source: src/kit v2027-01-01.1 — 權威版在範本，改這裡之前先改範本再同步各專案。
 
 stdin 是 Claude Code 的 hook JSON，stdout 是 hook 的回答；跟接棒、交棒無關時什麼都不印。
 每多回一次話就重讀整段對話，所以把不需要判斷的步驟搬到模型回話之前與之後；實際動作都交給 .bootstrap/handoff.py。
 
 prompt（UserPromptSubmit）
   「接棒」：跑 .bootstrap/handoff.py takeover --claim（換分支、快轉、驗證、推開工標記），設 session 名，輸出放進對話。
-    模型只寫回報；在桌面 App 裡再用改名工具設一次名稱。
+    模型只寫回報，一次回話；在桌面 App 裡，之後做事時順便用改名工具再設一次名稱。
     「接棒，做某事」也算；問句、只讀或說不要的不動，交給模型。
   「交棒」：只讀不寫。fetch 後把狀態、HANDOFF.md 全文、剩多少位元組與步驟放進對話，模型不必先查。
     這一棒中途對話被壓縮過的話，另附這一棒的 commit 與使用者說過的話，讓模型拿原始紀錄核對。
 title（set_session_title 的 PreToolUse、PostToolUse，只看本 session）
-  改成「㊣」之後：這一輪是只說「接棒」的那一輪，就結束這一輪，不再叫模型。
   改成「↗」之前：還沒真的交棒就擋下改名（共用規則 15：推上後才改）。
   改成「↗」之後：這一輪是只說「交棒」的那一輪，就結束這一輪，不再叫模型。
 hook 出任何例外都不擋使用者：印一行原因，照 .bootstrap/handoff/ 的程序由模型自己做。
@@ -39,8 +38,8 @@ _spec.loader.exec_module(rh)
 TOOL = 'Claude Code'
 HOST = 'CLAUDE_CODE_HOST_SESSION_ID'      # 桌面 App 自己的 session 編號：/clear 會換掉對話 ID，這個不變；CLI 沒有
 # hook 設的名稱（sessionTitle），桌面 App 會轉成半形，並當成已經同步過、不再送出去，手機的遠端連線就停在
-# 「mac-兩個英文字」這種預設代號（2026-12-25）。用改名工具設的照原樣存、也會送到手機，所以接棒要用它再設一次。
-# CLI 沒有這個工具，不多這一趟。
+# 「mac-兩個英文字」這種預設代號（2026-12-25）。用改名工具設的照原樣存、也會送到手機，所以接棒後第一次做事時
+# 順便用它再設一次。CLI 沒有這個工具，不必設。
 RENAME = 'mcp__ccd_session_mgmt__set_session_title'
 # Claude Code 單一欄位超過 10,000 字就改成存檔加 2,000 字預覽，模型會少看到內容；留一點餘裕。
 LIMIT = 9500
@@ -182,7 +181,6 @@ def after_clear(known, data, rest, kept):
     old = data.get('session_title') or ''
     title = working_title(old, '') if TITLE.match(old) else rh.identity(kept[0])[-1]
     renaming = bool(TITLE.match(old)) and old != title and in_app()
-    await_rename(known, data, renaming and not rest)
     remember(known, data, *kept)
     head = ('[接棒] origin 上的開工標記「%s」本來就是本 session（/clear 之前）推上的：沒有重推，也不用再跑 takeover 或讀 HANDOFF.md。'
             '沒提交或沒推的改動可能是 /clear 之前做到一半的，先看內容，不要丟掉。\n' % kept[0])
@@ -202,29 +200,18 @@ def in_app():
     return bool(os.environ.get(HOST))
 
 
-def await_rename(known, data, wanted):
-    """記下這一輪改完名就可以結束；不用改名時清掉上一次留下的。"""
-    known.pop('takeover', None)
-    if wanted:
-        known['takeover'] = {'session': data.get('session_id'), 'prompt': data.get('prompt_id')}
-
-
 def report(rest, title, renaming):
-    """接棒之後要模型做的事。renaming：名稱還要用改名工具再設一次（只在桌面 App）。"""
+    """接棒之後要模型做的事。renaming：名稱之後還要用改名工具再設一次（只在桌面 App）。
+
+    接棒那一輪不改名：回報後面接著工具呼叫的話，桌面 App 的對話紀錄多半只留約 100 字的摘要（2026-12-25 起 16 次有 14 次）。"""
+    later = ('第一次用工具時，同一則訊息順便用 ToolSearch 載入 %s；再下一次用工具時，順便用它把 self 改成「%s」'
+             '（主題還是「待指派」就換成這次的工作，10 字內）：hook 設的名稱在桌面 App 會變成半形，也不會送到手機。不要為此多回一次話。\n'
+             % (RENAME, title)) if renaming else ''
     if rest:
-        return ('使用者同一則訊息還交代了工作，直接開始做；接棒回報（驗證判定、跟快照不同的地方、session 名）併進做完時的回報。\n'
-                + ('第一次用工具時，同一則訊息順便用 ToolSearch 載入 %s；再下一次用工具時，順便用它把 self 改成「%s」'
-                   '（主題還是「待指派」就換成這次的工作，10 字內）：hook 設的名稱在桌面 App 會變成半形，也不會送到手機。不要為此多回一次話。\n'
-                   % (RENAME, title) if renaming else ''))
-    last = '回報最後一行寫 session：%s\n' % title
-    if not renaming:
-        return '這一輪只寫回報，不呼叫工具、不開任務清單、不用 wrap_up（AGENTS.md 共用規則 14）。' + rh.REPORT + last
-    return ('這一輪兩次回話做完，不呼叫別的工具、不開任務清單、不用 wrap_up（AGENTS.md 共用規則 14）：\n'
-            '1. 只用 ToolSearch 載入改名工具（query 是「select:{0}」），先不寫回報；已經載入就跳過這一步。\n'
-            '2. 先寫完整的回報，接著在同一則訊息用它把 self 改成「{1}」。改完 hook 會結束這一輪，之後沒有機會再寫，所以回報一定要寫在改名前面。'
-            '這一步不能省：hook 設的名稱在桌面 App 會變成半形，也不會送到手機。改名失敗就照寫好的回報結束，不要重試。\n'
-            '{2}{3}').format(RENAME, title, rh.REPORT, last) + (
-            '主題是「待指派」的話，之後知道要做什麼時，跟別的工具同一則訊息順便把主題換成那件工作（10 字內），不要為此多回一次話。\n')
+        return ('使用者同一則訊息還交代了工作，直接開始做；接棒回報（驗證判定、跟快照不同的地方、session 名）併進做完時的回報。\n' + later)
+    return ('這一輪只寫回報，不呼叫工具、不開任務清單、不用 wrap_up（AGENTS.md 共用規則 14）。' + rh.REPORT
+            + '回報最後一行寫 session：%s\n' % title
+            + ('這一輪也不改名，等使用者交代工作：' + later if later else ''))
 
 
 def takeover(data, rest):
@@ -244,7 +231,6 @@ def takeover(data, rest):
         return context('UserPromptSubmit', fit(
             '[接棒] hook 已替你跑過 takeover，但沒寫成開工標記，也沒改 session 名；原因在下面的輸出。'
             '照 AGENTS.md 共用規則 4 判讀，細節讀 .bootstrap/handoff/mode-a-stop.md；處理好再自己跑 .bootstrap/handoff.py takeover --claim。\n', output, SOURCES))
-    await_rename(known, data, in_app() and not rest)
     remember(known, data, claim, current())
     head = ('[接棒] hook 已接棒完成：開工標記「%s」已推上，session 名已設好。不要再跑 takeover 或讀 HANDOFF.md。\n' % claim)
     head += (verdict(output) + report(rest, title, in_app())
@@ -401,25 +387,11 @@ def same_turn(turn, data):
     return bool(turn and turn.get('prompt')) and turn == {'session': data.get('session_id'), 'prompt': data.get('prompt_id')}
 
 
-def named(data, title):
-    """接棒那一輪用改名工具設好名稱 → 結束那一輪；其他時候改名（換主題）不管。"""
-    if data.get('hook_event_name') != 'PostToolUse':
-        return None
-    known = load()
-    if not same_turn(known.get('takeover'), data):
-        return None
-    del known['takeover']
-    save(known)
-    return {'continue': False, 'stopReason': '接棒完成，session 名已改成「%s」。' % title}
-
-
 def rename(data):
     given = data.get('tool_input') or {}
     title = given.get('title') or ''
     if given.get('session_id') != 'self':
         return None
-    if title.startswith('㊣'):
-        return named(data, title)
     if not title.startswith('↗'):
         return None
     reason = undelivered(data)
